@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Runs the Python tests, the plugin tests and the secret scan, in that order.
 # Every check runs even if an earlier one fails. Exits 0 only if all pass.
-# ECC_CHECK_PYTHON names the Python interpreter (default python3.11).
+# ECC_CHECK_PYTHON, then PYTHON, names the Python interpreter (default python3,
+# must be 3.11 or later).
 # ECC_CHECK_REQUIRE_GITLEAKS=1 turns a missing gitleaks into a failure; CI sets it.
 set -u
 
@@ -27,8 +28,19 @@ report() {
   fi
 }
 
-PYTHONPATH=src "${ECC_CHECK_PYTHON:-python3.11}" -m unittest discover -s tests -t .
-report python $?
+# ECC_CHECK_PYTHON (CI) or PYTHON picks the interpreter, default python3;
+# it must be 3.11 or later (pyproject.toml).
+python="${ECC_CHECK_PYTHON:-${PYTHON:-python3}}"
+if ! command -v "$python" >/dev/null 2>&1; then
+  echo "FAIL: Python interpreter '$python' not found, set PYTHON to Python 3.11 or later" >&2
+  report python 1
+elif ! "$python" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' >/dev/null 2>&1; then
+  echo "FAIL: '$python' is older than Python 3.11, set PYTHON to Python 3.11 or later" >&2
+  report python 1
+else
+  PYTHONPATH=src "$python" -m unittest discover -s tests -t .
+  report python $?
+fi
 
 (cd integrations/openclaw-plugin && npm test)
 report node $?
