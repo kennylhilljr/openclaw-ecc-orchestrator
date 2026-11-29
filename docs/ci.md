@@ -6,8 +6,9 @@ secret scan, in that order. Every step runs even when an earlier one fails, and
 the script exits 0 only if all three pass. When gitleaks is not installed
 locally, the script prints a SKIP line for the scan and does not count it as a
 failure, unless `ECC_CHECK_REQUIRE_GITLEAKS=1` is set: then a missing gitleaks
-fails the secrets check. `ECC_CHECK_PYTHON` names the Python interpreter the
-script uses (default `python3.11`).
+fails the secrets check. `ECC_CHECK_PYTHON` (or `PYTHON`) names the Python
+interpreter the script uses (default `python3`), and the Python step fails if
+it is missing or older than 3.11.
 
 `.github/workflows/ci.yml` runs the same script on GitHub Actions for every pull
 request and for every push to `main`. The job runs once with Python 3.11 and
