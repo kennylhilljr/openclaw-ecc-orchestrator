@@ -15,7 +15,7 @@ from typing import Any
 
 from ..handoffs.redaction import looks_secret_name
 from .base import CancelResult, CommandResult, ProbeContext, StepOutcome
-from .registry import MIN_CLI_VERSIONS, cli_version, get_profile
+from .registry import MIN_CLI_VERSIONS, get_profile, older_than, version_text
 
 PROBE_PROMPT = "Reply with the single word OK and nothing else."
 EXERCISE_PROMPT = (
@@ -75,9 +75,6 @@ AGENT_HOOK_SETTINGS = json.dumps({"hooks": {"PreToolUse": [
 _GIT_IDENTITY = ["-c", "user.name=runner-probe", "-c", "user.email=runner-probe@example.invalid"]
 _ERROR_LIMIT = 160
 _DETAIL_LIMIT = 480
-
-
-_parse_version = cli_version
 
 
 def _first_line(text: str) -> str:
@@ -185,10 +182,9 @@ class CliAdapter:
         if failed:
             return failed
         version = _first_line(result.stdout)
-        found = _parse_version(version)
-        if self.min_version and found and found < self.min_version:
+        if older_than(version, self.min_version):
             want = ".".join(str(n) for n in self.min_version)
-            have = ".".join(str(n) for n in found)
+            have = version_text(version)
             return StepOutcome(
                 "fail", "%s %s is older than the minimum %s; check which %s is first on PATH"
                 % (self.name, have, want, self.version_argv[0]), version,
@@ -332,7 +328,7 @@ class CliAdapter:
 
 class ClaudeAdapter(CliAdapter):
     """Claude Code print mode (flags confirmed against Claude Code 2.1.281; the
-    subagent and read only flags against 2.1.345).
+    subagent and read only flags against 2.1.322 and 2.1.345).
 
     ``--permission-prompts none`` makes anything that would prompt be denied
     instead of waiting for an absent host, ``--no-session-persistence`` keeps
@@ -340,8 +336,8 @@ class ClaudeAdapter(CliAdapter):
     ``--json`` pins that.
     """
     name = "claude"
-    # 2.1.112 lacks --permission-prompts (seen 2026-10-18); 2.1.345 is where
-    # --restricted, --tools and the Agent hook were verified (issue #70).
+    # 2.1.112 lacks --permission-prompts (seen 2026-10-18); --restricted, --tools
+    # and the Agent hook were verified on 2.1.322 and 2.1.345 (issue #70).
     min_version = MIN_CLI_VERSIONS["claude"]
     version_argv = ["claude", "--version"]
     auth_argv = ["claude", "auth", "status", "--json"]
@@ -494,7 +490,7 @@ class CodexAdapter(CliAdapter):
     the live model catalog used to pick the model (see ``certify``).
     """
     name = "codex"
-    # 0.178.0: --enable multi_agent_v2 verified (issue #70).
+    # --enable multi_agent_v2 verified on 0.169.1 and 0.178.0 (issue #70).
     min_version = MIN_CLI_VERSIONS["codex"]
     version_argv = ["codex", "--version"]
     auth_argv = ["codex", "login", "status"]

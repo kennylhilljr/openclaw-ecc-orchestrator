@@ -19,10 +19,11 @@ from ..schemas import (RETIRED_PROVIDERS, is_retired, normalize_provider,
 
 
 # Oldest coding CLI version whose flags the adapters use (cli_adapters reads
-# these). Claude Code 2.1.345 and codex-cli 0.178.0 are where the subagent
-# flags (--restricted, --tools, the Agent hook, --enable multi_agent_v2) were
-# verified (issue #70); to roll back, lower these and drop those flags.
-MIN_CLI_VERSIONS = {"claude": (2, 1, 345), "codex": (0, 178, 0)}
+# these). The subagent flags (--restricted, --tools, the Agent hook, --enable
+# multi_agent_v2) were verified on Claude Code 2.1.322 and 2.1.345 and on
+# codex-cli 0.169.1 and 0.178.0 (issue #70); the older pair is what the
+# pipeline's Node install runs. To roll back, lower these and drop those flags.
+MIN_CLI_VERSIONS = {"claude": (2, 1, 322), "codex": (0, 169, 1)}
 
 
 def cli_version(text: object) -> tuple[int, ...] | None:
@@ -31,6 +32,22 @@ def cli_version(text: object) -> tuple[int, ...] | None:
     if not match:
         return None
     return tuple(int(part) for part in match.groups() if part is not None)
+
+
+def version_text(text: object) -> str:
+    """The version as written, prerelease suffix included ("0.158.0-alpha.7")."""
+    match = re.search(r"\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.]+)?", text if isinstance(text, str) else "")
+    return match.group(0) if match else ""
+
+
+def older_than(text: object, floor: tuple[int, ...] | None) -> bool:
+    """True when ``text`` names a version below ``floor``; a prerelease of the
+    floor itself ("0.169.1-alpha.2") counts as older. Unparseable text is not
+    judged here (the installed check passes dev builds)."""
+    found = cli_version(text)
+    if not floor or not found:
+        return False
+    return found < floor or (found == floor and "-" in version_text(text))
 
 
 class RetiredRunnerError(ValueError):
@@ -187,10 +204,10 @@ def certified_runners(records: Iterable[Mapping], now: float) -> tuple[dict, lis
             continue
         # A record made with an older CLI predates flags the adapter now
         # passes; it must not stay routable until it expires (issue #70).
-        floor, found = MIN_CLI_VERSIONS.get(runner), cli_version(rec.get("version"))
-        if floor and found and found < floor:
+        floor = MIN_CLI_VERSIONS.get(runner)
+        if older_than(rec.get("version"), floor):
             excluded.append({"runner": runner, "reason": "certified on %s %s, older than the minimum %s; "
-                             "re-certify" % (runner, ".".join(map(str, found)), ".".join(map(str, floor)))})
+                             "re-certify" % (runner, version_text(rec.get("version")), ".".join(map(str, floor)))})
             continue
         certified[runner] = rec
     return certified, excluded

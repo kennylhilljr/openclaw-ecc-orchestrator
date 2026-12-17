@@ -303,12 +303,17 @@ class ClaudeMinimumVersionTests(unittest.TestCase):
         self.assertEqual(self._installed("2.1.281 (Claude Code)").status, "fail")  # before --restricted (#70)
         out = self._installed("2.1.112 (Claude Code)")
         self.assertEqual(out.status, "fail")
-        self.assertIn("older than the minimum 2.1.345", out.reason)
+        self.assertIn("older than the minimum 2.1.322", out.reason)
         self.assertIn("PATH", out.reason)
 
     def test_minimum_and_newer_pass(self):
-        for line in ("2.1.345 (Claude Code)", "2.1.400 (Claude Code)", "2.2.0 (Claude Code)"):
+        for line in ("2.1.322 (Claude Code)", "2.1.345 (Claude Code)", "2.2.0 (Claude Code)"):
             self.assertEqual(self._installed(line).status, "pass", line)
+
+    def test_prerelease_of_the_minimum_is_older(self):
+        out = self._installed("2.1.322-beta.1 (Claude Code)")
+        self.assertEqual(out.status, "fail")
+        self.assertIn("claude 2.1.322-beta.1 is older than the minimum 2.1.322", out.reason)
 
     def test_unparseable_version_is_not_blocked(self):
         self.assertEqual(self._installed("Claude Code dev build").status, "pass")
