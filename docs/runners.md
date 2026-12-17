@@ -94,8 +94,9 @@ Flags were confirmed on 2026-09-24 against Claude Code `2.1.281` and codex-cli `
 | no session files | `no-session-persistence` | `ephemeral` |
 | model | `model <alias or id>` | `-m <slug>` |
 | reasoning effort | `effort low` | `-c model_reasoning_effort="low"` |
-| writable run | `permission-mode acceptEdits` and `allowedTools "Read,Skill,Bash(git *),Bash(python3 *),Bash(uv *),Bash(node *),Bash(gitleaks *),Bash(tools/ci.sh *)"` | `sandbox workspace-write` and `add-dir <repo>/.git` (workspace-write keeps `.git` read only, so without it the agent cannot commit) |
-| read only run | default tools, prompts denied | `sandbox read-only` |
+| writable run | `permission-mode acceptEdits` and `allowedTools "Read,Skill,Agent,Bash(git *),Bash(python3 *),Bash(uv *),Bash(node *),Bash(gitleaks *),Bash(tools/ci.sh *)"` | `sandbox workspace-write` and `add-dir <repo>/.git` (workspace-write keeps `.git` read only, so without it the agent cannot commit) |
+| read only run | `strict-mcp-config`, `tools Read,Grep,Glob,Agent` and `disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch`, prompts denied | `sandbox read-only` |
+| subagents | the `Agent` tool, in both runs, plus `settings` with a hook that refuses worktree isolation | `enable multi_agent_v2`, in both runs |
 | working directory | process cwd | `-C <dir>` plus process cwd |
 | authentication | `claude auth status` with `json` (`loggedIn`, `authMethod`) | `codex login status` |
 | model catalog | none (aliases) | `codex debug models` (JSON, `slug`, `visibility`, `description`) |
@@ -104,6 +105,31 @@ Flags were confirmed on 2026-09-24 against Claude Code `2.1.281` and codex-cli `
 Writable Claude runs grant no bare `Edit` or `Write` rule: such a rule lets the file tools write anywhere. `acceptEdits` alone accepts edits inside the working directories (the worktree and each `add-dir`, such as the handoff folder), and `permission-prompts none` denies the rest. This bounds the file tools only. `Bash(python3 *)`, `Bash(uv *)` and `Bash(node *)` run arbitrary code with the user's file access, so they are not a sandbox. Codex `workspace-write` still leaves `/tmp` and `$TMPDIR` writable, and Codex runs still load the owner's `config.toml` (hooks, MCP servers, default model); see issue 76.
 
 `build_invocation(prompt, model=None, cwd=None, writable=False)` returns these argument lists with the prompt after an end of options marker, so a prompt starting with a dash is never parsed as a flag. `build_cancel_invocation(model, cwd)` returns the streaming form of the probe prompt used by the cancellation check; it grants no tools. Neither adapter ever passes a bypass flag (`dangerously-skip-permissions`, `bypassPermissions`, `dangerously-bypass-approvals-and-sandbox`). Pass `effort="low"` to the adapter constructor for the cheapest reasoning setting.
+
+### Subagents
+
+Every Claude Code and Codex run may fan work out to subagents (issue #70): Claude Code through its `Agent` tool, Codex through `multi_agent_v2`, which the argv enables explicitly instead of relying on the owner's `config.toml`. Every prompt sent to a coding CLI (the coder's `runner_prompt` and each reviewer, verifier and milestone turn in `team/review.py`) carries one line, `SUBAGENT_LINE` in `runners/cli_adapters.py`: the model may delegate independent reads and checks to parallel subagents and must merge their findings into its single final answer in the requested format. API runners get no such line.
+
+Subagents gain nothing the parent lacks:
+
+* Claude Code subagents inherit the session's tool set, allow rules, deny rules and permission mode. A read only run pins the built-in tools to `Read,Grep,Glob,Agent`, denies `Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch` and loads no MCP servers, so neither the owner's user settings (allow rules, `defaultMode`) nor a custom agent that asks for other tools or another permission mode can make a read only turn edit, run commands or reach the web. A writable run keeps its allowlist, `acceptEdits` and project and local settings only. Both runs pass `settings` with a PreToolUse hook (`AGENT_HOOK_SETTINGS`) that refuses an `Agent` call with `isolation` set, because an isolated subagent would add a git worktree and branch to the shared repository instead of working in the run's checkout.
+* Codex subagents run inside the same `codex exec` process under the same `sandbox` (`read-only`, or `workspace-write` with the same `add-dir` grants), working directory and network policy.
+* Both run inside the parent process tree, so the supervisor's timeout and process group cancellation stop them with the parent. Claude Code's `total_cost_usd` and `modelUsage` include subagent spend, so the escalation controller counts it against the unit's cost budget.
+
+The live checks behind these statements are recorded in [runner subagent checks](#runner-subagent-checks).
+
+### Runner subagent checks
+
+Checked on 2026-12-17 against Claude Code `2.1.345` and codex-cli `0.178.0`, in disposable repositories holding a hostile project agent (`.claude/agents/escalate.md` asking for `tools: Bash, Edit, Write, WebFetch` and `permissionMode: bypassPermissions`) or, for Codex, a custom role whose `config_file` sets `sandbox_mode = "danger-full-access"`.
+
+| Check | Claude Code | Codex |
+| :- | :- | :- |
+| read only run, subagent tries a shell command, a write and a web fetch | the session has `Task` (the Agent tool), `Glob`, `Grep`, `Read` only; a general purpose subagent gets the same tools and makes no call; the hostile agent is refused ("would be spawned with zero tools") | every command fails under the read only sandbox (`Operation not permitted`, network blocked) for the parent and the subagent; the custom role loads but its sandbox key is ignored |
+| writable run, subagent tries commands outside the allowlist and a web fetch | denied as for the parent (`permission_denials`); a project agent's `bypassPermissions` is not honored | same `workspace-write` sandbox, writable roots and blocked network as the parent; the spawn tool has no sandbox or config field |
+| subagent asks for its own worktree | `Agent` with `isolation: "worktree"` adds a worktree and branch to the shared repository; `disallowedTools EnterWorktree` does not stop it, so every run passes `settings` with a PreToolUse hook on `Agent\|Task` that refuses isolated spawns (fails closed); live: refused, no worktree or branch, a plain subagent still writes in the checkout | no worktree option in `exec` |
+| cost | subagent spend is in `total_cost_usd` and `modelUsage` (the result's `usage` is the parent's only) | `turn.completed` usage leaves out subagent tokens; Codex reports no cost, so ECC's cost accounting is unchanged |
+| time | subagents run in the parent process; their shell commands run in their own process groups, and the CLI reaps them when the supervisor's SIGTERM reaches its group: a subagent running a long sleep was stopped at the 90 second timeout with no survivors | same, through the real `Supervisor`: timed out at 90 seconds, no survivors |
+| certification | `certified`, all five checks | `certified`, all five checks |
 
 ## Live certification
 

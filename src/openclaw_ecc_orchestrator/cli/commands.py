@@ -26,6 +26,7 @@ from ..plugin.inbox import DecisionInbox
 from ..routing.classify import classify
 from ..routing.escalation import AttemptOutcome, EscalationController, cost_grant, owner_grant, replay
 from ..routing.selection import select_runner
+from ..runners.cli_adapters import SUBAGENT_LINE
 from ..runs import state as S
 from ..runs.dag import plan_sha256
 from ..runs.envelope import SCHEMA_VERSION, check, envelope
@@ -198,6 +199,7 @@ def runner_prompt(punit, brief=None, persona=None):
     if commands:
         lines.append("Acceptance commands that must pass: " + "; ".join(commands) + ".")
     lines.append("Commit your work on the current branch. Never push, never change other branches.")
+    lines.append(SUBAGENT_LINE)
     lines.append("Finally write a JSON handoff document to this exact file: "
                  "{ECC_HANDOFF_PATH} (the same path is in the ECC_HANDOFF_PATH environment variable). "
                  "It is outside the repository, and its folder is writable for you: if your file-editing tool "

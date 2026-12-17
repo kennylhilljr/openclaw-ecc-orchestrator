@@ -140,6 +140,21 @@ class ReviewFlowTests(TeamBase):
         self.assertEqual(team["reviews"][0]["verdict"], "approved")
         self.assertEqual(team["verification"]["verdict"], "pass")
 
+    def test_coding_cli_turns_may_use_subagents_api_turns_are_not_told(self):
+        """Issue #70: Claude and Codex turns get the one subagent line; API providers have no subagents."""
+        from openclaw_ecc_orchestrator.runners.cli_adapters import SUBAGENT_LINE
+        from openclaw_ecc_orchestrator.runners.registry import PROFILES
+        self.setup_unit()
+        self.assertTrue(self.step.run("r1", "u1")["ok"])
+        turns = list(zip(self.calls, self.prompts))
+        self.assertTrue(turns)
+        kinds = set()
+        for (_, provider), (_, prompt) in turns:
+            kind = PROFILES[provider].kind
+            kinds.add(kind)
+            self.assertEqual(prompt.count(SUBAGENT_LINE), 1 if kind == "coding_cli" else 0, provider)
+        self.assertIn("coding_cli", kinds)
+
     def test_reviewer_is_told_which_later_units_own_deferred_work(self):
         """Live finding (issue-worker-bots#19, 2026-11-11): the plan gave README.md and DESIGN.md to a later
         docs unit, but the PR reviewer of the code unit only saw that unit's scope, blocked it for the missing
