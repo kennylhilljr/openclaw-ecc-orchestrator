@@ -10,11 +10,27 @@ degraded but available.
 from __future__ import annotations
 
 import datetime as _dt
+import re
 from dataclasses import dataclass, field
 from typing import Iterable, Mapping
 
 from ..schemas import (RETIRED_PROVIDERS, is_retired, normalize_provider,
                        validate_certification_record)
+
+
+# Oldest coding CLI version whose flags the adapters use (cli_adapters reads
+# these). Claude Code 2.1.345 and codex-cli 0.178.0 are where the subagent
+# flags (--restricted, --tools, the Agent hook, --enable multi_agent_v2) were
+# verified (issue #70); to roll back, lower these and drop those flags.
+MIN_CLI_VERSIONS = {"claude": (2, 1, 345), "codex": (0, 178, 0)}
+
+
+def cli_version(text: object) -> tuple[int, ...] | None:
+    """The first dotted version number in ``text`` (e.g. "2.1.345 (Claude Code)")."""
+    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", text if isinstance(text, str) else "")
+    if not match:
+        return None
+    return tuple(int(part) for part in match.groups() if part is not None)
 
 
 class RetiredRunnerError(ValueError):
@@ -168,6 +184,13 @@ def certified_runners(records: Iterable[Mapping], now: float) -> tuple[dict, lis
         expires = _parse_ts(rec.get("expires_at"))
         if expires is not None and expires <= now:
             excluded.append({"runner": runner, "reason": "certification expired"})
+            continue
+        # A record made with an older CLI predates flags the adapter now
+        # passes; it must not stay routable until it expires (issue #70).
+        floor, found = MIN_CLI_VERSIONS.get(runner), cli_version(rec.get("version"))
+        if floor and found and found < floor:
+            excluded.append({"runner": runner, "reason": "certified on %s %s, older than the minimum %s; "
+                             "re-certify" % (runner, ".".join(map(str, found)), ".".join(map(str, floor)))})
             continue
         certified[runner] = rec
     return certified, excluded

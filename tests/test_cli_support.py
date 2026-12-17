@@ -42,7 +42,7 @@ def certification(runner, kind="coding_cli"):
         "schema_version": "1.0", "runner": runner, "provider": runner, "status": "certified",
         "checks": [{"name": name, "status": "pass", "reason": "ok"} for name in CERTIFICATION_CHECKS],
         "certified_at": "2026-01-01T00:00:00Z", "expires_at": "2099-01-01T00:00:00Z",
-        "version": "1.0", "models": [], "kind": kind,
+        "version": "99.0.0", "models": [], "kind": kind,
     }
 
 

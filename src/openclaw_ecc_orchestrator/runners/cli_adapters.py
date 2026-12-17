@@ -10,13 +10,12 @@ certification; they are constructor overridable.
 from __future__ import annotations
 
 import json
-import re
 import os
 from typing import Any
 
 from ..handoffs.redaction import looks_secret_name
 from .base import CancelResult, CommandResult, ProbeContext, StepOutcome
-from .registry import get_profile
+from .registry import MIN_CLI_VERSIONS, cli_version, get_profile
 
 PROBE_PROMPT = "Reply with the single word OK and nothing else."
 EXERCISE_PROMPT = (
@@ -78,12 +77,7 @@ _ERROR_LIMIT = 160
 _DETAIL_LIMIT = 480
 
 
-def _parse_version(text: str | None) -> tuple[int, ...] | None:
-    """The first dotted version number in ``text`` (e.g. "2.1.281 (Claude Code)")."""
-    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", text or "")
-    if not match:
-        return None
-    return tuple(int(part) for part in match.groups() if part is not None)
+_parse_version = cli_version
 
 
 def _first_line(text: str) -> str:
@@ -346,11 +340,9 @@ class ClaudeAdapter(CliAdapter):
     ``--json`` pins that.
     """
     name = "claude"
-    # 2.1.112 lacks --permission-prompts (seen 2026-10-18). 2.1.345 is the
-    # version the subagent containment (--restricted, --tools, the Agent hook)
-    # was verified against (issue #70); to roll back, restore (2, 1, 281) and
-    # drop --restricted from read only runs.
-    min_version = (2, 1, 345)
+    # 2.1.112 lacks --permission-prompts (seen 2026-10-18); 2.1.345 is where
+    # --restricted, --tools and the Agent hook were verified (issue #70).
+    min_version = MIN_CLI_VERSIONS["claude"]
     version_argv = ["claude", "--version"]
     auth_argv = ["claude", "auth", "status", "--json"]
     credential_env = ("HOME", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR")
@@ -502,6 +494,8 @@ class CodexAdapter(CliAdapter):
     the live model catalog used to pick the model (see ``certify``).
     """
     name = "codex"
+    # 0.178.0: --enable multi_agent_v2 verified (issue #70).
+    min_version = MIN_CLI_VERSIONS["codex"]
     version_argv = ["codex", "--version"]
     auth_argv = ["codex", "login", "status"]
     models_argv = ["codex", "debug", "models"]
