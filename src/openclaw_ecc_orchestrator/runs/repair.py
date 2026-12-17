@@ -14,6 +14,8 @@ import json
 import os
 import re
 
+from ..runners.cli_adapters import SUBAGENT_LINE
+
 MAX_BRIEF_CHARS = 6000
 MAX_TAIL_CHARS = 1500
 LOG_TAIL_BYTES = 64 * 1024
@@ -209,7 +211,9 @@ def handoff_repair_prompt(unit_id, path_token, problems, template, rules):
         f"Rewrite only the handoff file at {path_token}. Its folder is writable for you; if your file-editing "
         "tool refuses a path outside the repository, write it from the shell (cat > \"$ECC_HANDOFF_PATH\" "
         "<<'JSON' ... JSON). Never write it anywhere else. Do not change, add or commit "
-        "any repository file. Read `git log -1` for the commit sha and branch. Template (replace every <...>):",
+        "any repository file. Read `git log -1` for the commit sha and branch.",
+        SUBAGENT_LINE,
+        "Template (replace every <...>):",
         template.replace("<UNIT_ID>", unit_id),
         rules,
     ])

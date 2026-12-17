@@ -8,6 +8,7 @@ import threading
 
 from ..merge_queue.conflicts import diff_stats
 from ..routing.selection import required_review, select_runner
+from ..runners.cli_adapters import SUBAGENT_LINE
 from ..runners.registry import PROFILES, model_family
 from ..runs import repair as R
 from ..runs import state as S
@@ -100,6 +101,8 @@ class TeamStep:
             return self._turn_unkept(role, choice, prompt, cwd, writable, run_id, unit_id, timeout)
 
     def _turn_unkept(self, role, choice, prompt, cwd, writable, run_id, unit_id, timeout):
+        if PROFILES[choice["runner"]].kind == "coding_cli":
+            prompt = SUBAGENT_LINE + "\n\n" + prompt  # coding CLIs can fan out (issue #70)
         name = P.persona_for(self.cfg, role)
         if name:
             prompt = P.with_persona(prompt, name, P.load_persona(self.c.worktrees.repo, name))

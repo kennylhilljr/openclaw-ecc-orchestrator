@@ -10,13 +10,12 @@ certification; they are constructor overridable.
 from __future__ import annotations
 
 import json
-import re
 import os
 from typing import Any
 
 from ..handoffs.redaction import looks_secret_name
 from .base import CancelResult, CommandResult, ProbeContext, StepOutcome
-from .registry import get_profile
+from .registry import MIN_CLI_VERSIONS, get_profile, older_than, version_text
 
 PROBE_PROMPT = "Reply with the single word OK and nothing else."
 EXERCISE_PROMPT = (
@@ -41,17 +40,41 @@ EXERCISE_FILES = {
 }
 EXERCISE_TEST_ARGV = ["python3", "-B", "-m", "unittest", "-q"]  # -B: no stale bytecode
 
+# One line every coding CLI prompt carries (issue #70): Claude Code subagents
+# (the Agent tool) and Codex multi_agent_v2 run inside the parent process with
+# the parent's tools, sandbox and working directory, so their cost and time
+# count against the run's own limits.
+SUBAGENT_LINE = ("You may delegate independent reads and checks to subagents running in parallel; they "
+                 "work in this same checkout with your tools and limits. Merge their findings into your "
+                 "single final answer, in the format asked for here.")
+
+# Claude Code's Agent tool accepts isolation "worktree", which adds a git
+# worktree and branch to the shared repository under .claude/worktrees inside
+# the run's checkout; --disallowedTools EnterWorktree does not stop it (live
+# check, Claude Code 2.1.345). This PreToolUse hook, passed with --settings
+# (honored under --setting-sources project,local), refuses any isolated spawn
+# so subagents stay in the run's own checkout. The tool reports as Task in
+# the init event and permission denials and as Agent to the model.
+_HOOK_CODE = (
+    "import json,sys\n"
+    "try:\n"
+    " d=json.load(sys.stdin); i=(d.get('tool_input') or {}).get('isolation')\n"
+    "except Exception:\n"
+    " i='unreadable hook input'\n"
+    "i and sys.stderr.write('Subagent isolation is disabled in ECC runs: start the subagent without "
+    "isolation; it works in this checkout.')\n"
+    "sys.exit(2 if i else 0)")
+# Fails closed: input it cannot read refuses the spawn (exit 2 blocks the call).
+# The code has no double quote, dollar, backquote or backslash, so a plain
+# double-quoted shell word carries it unchanged, newlines included.
+AGENT_ISOLATION_HOOK = 'python3 -I -c "%s"' % _HOOK_CODE
+AGENT_HOOK_SETTINGS = json.dumps({"hooks": {"PreToolUse": [
+    {"matcher": "Agent|Task", "hooks": [{"type": "command", "command": AGENT_ISOLATION_HOOK}]}]}},
+    separators=(",", ":"))
+
 _GIT_IDENTITY = ["-c", "user.name=runner-probe", "-c", "user.email=runner-probe@example.invalid"]
 _ERROR_LIMIT = 160
 _DETAIL_LIMIT = 480
-
-
-def _parse_version(text: str | None) -> tuple[int, ...] | None:
-    """The first dotted version number in ``text`` (e.g. "2.1.281 (Claude Code)")."""
-    match = re.search(r"(\d+)\.(\d+)(?:\.(\d+))?", text or "")
-    if not match:
-        return None
-    return tuple(int(part) for part in match.groups() if part is not None)
 
 
 def _first_line(text: str) -> str:
@@ -159,10 +182,9 @@ class CliAdapter:
         if failed:
             return failed
         version = _first_line(result.stdout)
-        found = _parse_version(version)
-        if self.min_version and found and found < self.min_version:
+        if older_than(version, self.min_version):
             want = ".".join(str(n) for n in self.min_version)
-            have = ".".join(str(n) for n in found)
+            have = version_text(version)
             return StepOutcome(
                 "fail", "%s %s is older than the minimum %s; check which %s is first on PATH"
                 % (self.name, have, want, self.version_argv[0]), version,
@@ -305,7 +327,8 @@ class CliAdapter:
 
 
 class ClaudeAdapter(CliAdapter):
-    """Claude Code print mode (flags confirmed against Claude Code 2.1.281).
+    """Claude Code print mode (flags confirmed against Claude Code 2.1.281; the
+    subagent and read only flags against 2.1.322 and 2.1.345).
 
     ``--permission-prompts none`` makes anything that would prompt be denied
     instead of waiting for an absent host, ``--no-session-persistence`` keeps
@@ -313,8 +336,9 @@ class ClaudeAdapter(CliAdapter):
     ``--json`` pins that.
     """
     name = "claude"
-    # 2.1.112 lacks --permission-prompts (seen 2026-10-18); 2.1.281 is verified.
-    min_version = (2, 1, 281)
+    # 2.1.112 lacks --permission-prompts (seen 2026-10-18); --restricted, --tools
+    # and the Agent hook were verified on 2.1.322 and 2.1.345 (issue #70).
+    min_version = MIN_CLI_VERSIONS["claude"]
     version_argv = ["claude", "--version"]
     auth_argv = ["claude", "auth", "status", "--json"]
     credential_env = ("HOME", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR")
@@ -333,8 +357,19 @@ class ClaudeAdapter(CliAdapter):
     # anywhere (live finding, #76: a writable run wrote under /tmp). acceptEdits
     # alone accepts edits inside the working directories (the worktree and each
     # --add-dir, such as the handoff folder) and the absent prompt denies the rest.
-    edit_tools = ("Read,Skill,Bash(git *),Bash(python3 *),Bash(uv *),Bash(node *),Bash(gitleaks *),"
+    # Agent: subagents inherit this allowlist, the permission mode and the
+    # deny rules, so they gain nothing the parent lacks (issue #70).
+    edit_tools = ("Read,Skill,Agent,Bash(git *),Bash(python3 *),Bash(uv *),Bash(node *),Bash(gitleaks *),"
                   "Bash(tools/ci.sh),Bash(tools/ci.sh *),Bash(./tools/ci.sh),Bash(./tools/ci.sh *)")
+    # Read only runs (reviews, milestone consults, the cheap probes) must not
+    # edit, run commands or reach the web, nor may their subagents (issue #70).
+    # --restricted ignores user, project and local settings files, so neither
+    # the owner's allow rules and default mode (auto) nor a repository's hooks
+    # or custom agents apply; --settings (the Agent hook) still does. --tools
+    # pins the built-in tools to reading plus subagents, the deny rules bind
+    # subagents whatever permission mode they ask for, and no MCP server loads.
+    read_tools = "Read,Grep,Glob,Agent"
+    read_denied_tools = "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch"
 
     def _base(self, model, output_format="json"):
         argv = ["claude", "-p", "--output-format", output_format, "--no-session-persistence",
@@ -348,18 +383,23 @@ class ClaudeAdapter(CliAdapter):
             argv += ["--effort", self.effort]
         return argv
 
+    def _read_only(self):
+        return ["--settings", AGENT_HOOK_SETTINGS, "--restricted", "--strict-mcp-config",
+                "--tools", self.read_tools, "--disallowedTools", self.read_denied_tools]
+
     def build_invocation(self, prompt, model=None, cwd=None, writable=False):
-        argv = self._base(model)
-        if writable:
-            # Project and local settings only: the owner's user-level plugins and hooks
-            # (for example a guardrail that refuses edits to any file named secrets.py)
-            # must not decide what an ECC unit may write (live finding, rmcp-m0f M0-05).
-            argv += ["--setting-sources", "project,local",
-                     "--permission-mode", "acceptEdits", "--allowedTools", self.edit_tools]
-        return argv + ["--", prompt]
+        if not writable:
+            return self._base(model) + self._read_only() + ["--", prompt]
+        # Project and local settings only: the owner's user-level plugins and hooks
+        # (for example a guardrail that refuses edits to any file named secrets.py)
+        # must not decide what an ECC unit may write (live finding, rmcp-m0f M0-05).
+        return self._base(model) + [
+            "--settings", AGENT_HOOK_SETTINGS, "--setting-sources", "project,local",
+            "--permission-mode", "acceptEdits", "--allowedTools", self.edit_tools, "--", prompt]
 
     def build_cancel_invocation(self, model=None, cwd=None):
-        return self._base(model, "stream-json") + ["--", PROBE_PROMPT]
+        # A read only run like the inference probe, in streaming output mode.
+        return self._base(model, "stream-json") + self._read_only() + ["--", PROBE_PROMPT]
 
     def parse_auth(self, result):
         try:
@@ -450,6 +490,8 @@ class CodexAdapter(CliAdapter):
     the live model catalog used to pick the model (see ``certify``).
     """
     name = "codex"
+    # --enable multi_agent_v2 verified on 0.169.1 and 0.178.0 (issue #70).
+    min_version = MIN_CLI_VERSIONS["codex"]
     version_argv = ["codex", "--version"]
     auth_argv = ["codex", "login", "status"]
     models_argv = ["codex", "debug", "models"]
@@ -457,7 +499,10 @@ class CodexAdapter(CliAdapter):
 
     def build_invocation(self, prompt, model=None, cwd=None, writable=False):
         argv = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox",
-                "workspace-write" if writable else "read-only"]
+                "workspace-write" if writable else "read-only",
+                # Subagents explicitly, not from the owner's config.toml; they
+                # run in this process under this sandbox (issue #70).
+                "--enable", "multi_agent_v2"]
         if cwd:
             argv += ["-C", cwd]
             if writable:

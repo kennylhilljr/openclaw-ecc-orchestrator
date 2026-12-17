@@ -75,6 +75,59 @@ class ClaudeFlagTests(unittest.TestCase):
             self.assertFalse([t for t in tools if t == name or t.startswith(name + "(")], name)
         self.assertIn("Read", tools)
 
+    def test_writable_runs_may_start_subagents(self):
+        """Issue #70: subagents inherit this allowlist and permission mode, so allowing Agent adds no tool."""
+        argv = ClaudeAdapter().build_invocation("x", writable=True)
+        tools = argv[argv.index("--allowedTools") + 1].split(",")
+        self.assertIn("Agent", tools)
+        for flag in ("--tools", "--disallowedTools", "--disallowed-tools"):
+            self.assertNotIn(flag, argv)  # nothing excludes the Agent tool
+
+    def test_read_only_runs_pin_read_tools_for_parent_and_subagents(self):
+        """Issue #70: the owner's user settings (allow Edit(*), Bash(git:*), defaultMode auto) must not make a
+        read-only turn, or a subagent it starts, able to edit, run commands or reach the web."""
+        argv = ClaudeAdapter().build_invocation("x", model="sonnet")
+        self.assertEqual(argv[argv.index("--tools") + 1].split(","), ["Read", "Grep", "Glob", "Agent"])
+        denied = argv[argv.index("--disallowedTools") + 1].split(",")
+        for tool in ("Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch"):
+            self.assertIn(tool, denied)
+        self.assertNotIn("Agent", denied)
+        self.assertIn("--strict-mcp-config", argv)
+        self.assertIn("--restricted", argv)  # no user, project or local settings: no hooks, agents or auto mode
+        self.assertNotIn("--restricted", ClaudeAdapter().build_invocation("x", writable=True))
+        self.assertNotIn("--mcp-config", argv)
+        self.assertNotIn("--allowedTools", argv)
+        self.assertNotIn("--permission-mode", argv)
+        self.assertLess(argv.index("--disallowedTools"), argv.index("--"))
+        self.assertEqual(argv[-2:], ["--", "x"])
+
+    def test_subagents_cannot_leave_the_checkout_through_worktree_isolation(self):
+        """Issue #70, live check on Claude Code 2.1.345: Agent with isolation "worktree" added a git worktree
+        and branch to the shared repository; --disallowedTools EnterWorktree did not stop it. Every run carries
+        a PreToolUse hook that refuses isolated spawns and fails closed on input it cannot read."""
+        import subprocess
+        for argv in (ClaudeAdapter().build_invocation("x"), ClaudeAdapter().build_invocation("x", writable=True),
+                     ClaudeAdapter().build_cancel_invocation("haiku")):
+            with self.subTest(argv=argv[:6]):
+                settings = json.loads(argv[argv.index("--settings") + 1])
+                self.assertLess(argv.index("--settings"), argv.index("--"))
+        (entry,) = settings["hooks"]["PreToolUse"]
+        self.assertEqual(entry["matcher"], "Agent|Task")
+        (hook,) = entry["hooks"]
+        self.assertEqual(hook["type"], "command")
+        cases = [({"tool_name": "Agent", "tool_input": {"prompt": "p", "isolation": "worktree"}}, 2),
+                 ({"tool_name": "Task", "tool_input": {"prompt": "p", "isolation": "worktree"}}, 2),
+                 ({"tool_name": "Agent", "tool_input": {"prompt": "p"}}, 0),
+                 ({"tool_name": "Agent", "tool_input": {"prompt": "p", "isolation": None}}, 0),
+                 ("not json", 2), ([], 2)]
+        for payload, code in cases:
+            with self.subTest(payload=payload):
+                res = subprocess.run(["/bin/sh", "-c", hook["command"]], capture_output=True, text=True,
+                                     timeout=30, input=payload if isinstance(payload, str) else json.dumps(payload))
+                self.assertEqual(res.returncode, code, res.stderr)
+                if code == 2:
+                    self.assertIn("without isolation", res.stderr)
+
     def test_handoff_tokens_are_filled_with_the_attempt_path(self):
         from openclaw_ecc_orchestrator.runs.conductor import (
             HANDOFF_DIR_TOKEN, HANDOFF_PATH_TOKEN, fill_handoff_tokens)
@@ -83,6 +136,12 @@ class ClaudeFlagTests(unittest.TestCase):
         self.assertEqual(out[2], "/s/logs/r1")
         self.assertEqual(out[-1], "write to /s/logs/r1/U1-attempt1.handoff.json")
         self.assertEqual(fill_handoff_tokens(["x", "--", "y"], "/a/b.json"), ["x", "--", "y"])
+
+    def test_runner_prompt_allows_parallel_subagents(self):
+        from openclaw_ecc_orchestrator.cli.commands import runner_prompt
+        from openclaw_ecc_orchestrator.runners.cli_adapters import SUBAGENT_LINE
+        self.assertEqual(runner_prompt({"id": "U1", "title": "t"}).count(SUBAGENT_LINE), 1)
+        self.assertIn("single final answer", SUBAGENT_LINE)
 
     def test_runner_prompt_names_the_handoff_path_placeholder(self):
         from openclaw_ecc_orchestrator.cli.commands import runner_prompt
@@ -111,6 +170,11 @@ class ClaudeFlagTests(unittest.TestCase):
         self.assertEqual(argv[-2:], ["--", PROBE_PROMPT])
         self.assertNotIn("--allowedTools", argv)
         self.assertNotIn("--dangerously-skip-permissions", argv)
+        # a read only run like the inference probe (issue #70 review)
+        read_only = ClaudeAdapter().build_invocation("x")
+        self.assertEqual(argv[argv.index("--settings"):argv.index("--")],
+                         read_only[read_only.index("--settings"):read_only.index("--")])
+        self.assertIn("--restricted", argv)
         self.assertEqual(argv[argv.index("--permission-prompts") + 1], "none")
         self.assertNotIn("--verbose", ClaudeAdapter().build_invocation("x"))
 
@@ -170,6 +234,21 @@ class CodexFlagTests(unittest.TestCase):
         self.assertNotIn("--dangerously-bypass-approvals-and-sandbox", argv)
         self.assertEqual(CodexAdapter.models_argv, ["codex", "debug", "models"])
         self.assertNotIn("--add-dir", argv)
+
+    def test_subagents_enabled_explicitly_in_both_sandboxes(self):
+        """Issue #70: multi_agent_v2 comes from the argv, not the owner's config.toml, and never loosens the
+        sandbox."""
+        for writable in (False, True):
+            with self.subTest(writable=writable):
+                argv = CodexAdapter().build_invocation("x", cwd="/w/repo", writable=writable)
+                self.assertEqual(argv[argv.index("--enable") + 1], "multi_agent_v2")
+                self.assertLess(argv.index("--enable"), argv.index("--"))
+                self.assertNotIn("--disable", argv)
+                self.assertEqual(argv[argv.index("--sandbox") + 1],
+                                 "workspace-write" if writable else "read-only")
+                self.assertNotIn("danger-full-access", argv)
+        cancel = CodexAdapter().build_cancel_invocation("m", cwd="/w")
+        self.assertEqual(cancel[cancel.index("--sandbox") + 1], "read-only")
 
     def test_writable_run_can_commit_in_its_repo_only(self):
         from unittest import mock

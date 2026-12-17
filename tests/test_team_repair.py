@@ -200,6 +200,7 @@ class HandoffRepairTests(RepairBase):
             prompt = fh.read()
         self.assertIn("status must be one of", prompt)
         self.assertNotIn(R.REPAIR_PROMPT_TOKEN, prompt)
+        self.assertEqual(prompt.count(R.SUBAGENT_LINE), 1)  # issue #70
         self.assertNotIn("{ECC_HANDOFF_PATH}", prompt)
 
     def _prompt_file(self):

@@ -84,7 +84,7 @@ Status is `certified` only when no check fails and the required checks pass (all
 
 ## CLI invocations
 
-Flags were confirmed on 2026-09-24 against Claude Code `2.1.281` and codex-cli `0.158.0-alpha.7` from each CLI's help output; the Claude stream-json requirement for `verbose` was confirmed on 2026-09-25 (print mode exits with an error, before any model call, when it is missing). Long options are written without their leading hyphens.
+Flags were confirmed on 2026-09-24 against Claude Code `2.1.281` and codex-cli `0.158.0-alpha.7` from each CLI's help output, and the subagent flags (`restricted`, `tools`, `disallowedTools`, `strict-mcp-config`, `settings`, `enable multi_agent_v2`) on 2026-12-17 against Claude Code `2.1.322` and `2.1.345` and codex-cli `0.169.1` and `0.178.0`; the Claude stream-json requirement for `verbose` was confirmed on 2026-09-25 (print mode exits with an error, before any model call, when it is missing). Long options are written without their leading hyphens.
 
 | | Claude Code | Codex |
 | :- | :- | :- |
@@ -94,8 +94,9 @@ Flags were confirmed on 2026-09-24 against Claude Code `2.1.281` and codex-cli `
 | no session files | `no-session-persistence` | `ephemeral` |
 | model | `model <alias or id>` | `-m <slug>` |
 | reasoning effort | `effort low` | `-c model_reasoning_effort="low"` |
-| writable run | `permission-mode acceptEdits` and `allowedTools "Read,Skill,Bash(git *),Bash(python3 *),Bash(uv *),Bash(node *),Bash(gitleaks *),Bash(tools/ci.sh *)"` | `sandbox workspace-write` and `add-dir <repo>/.git` (workspace-write keeps `.git` read only, so without it the agent cannot commit) |
-| read only run | default tools, prompts denied | `sandbox read-only` |
+| writable run | `permission-mode acceptEdits` and `allowedTools "Read,Skill,Agent,Bash(git *),Bash(python3 *),Bash(uv *),Bash(node *),Bash(gitleaks *),Bash(tools/ci.sh *)"` | `sandbox workspace-write` and `add-dir <repo>/.git` (workspace-write keeps `.git` read only, so without it the agent cannot commit) |
+| read only run | `restricted`, `strict-mcp-config`, `tools Read,Grep,Glob,Agent` and `disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch`, prompts denied | `sandbox read-only` |
+| subagents | the `Agent` tool, in both runs, plus `settings` with a hook that refuses worktree isolation | `enable multi_agent_v2`, in both runs |
 | working directory | process cwd | `-C <dir>` plus process cwd |
 | authentication | `claude auth status` with `json` (`loggedIn`, `authMethod`) | `codex login status` |
 | model catalog | none (aliases) | `codex debug models` (JSON, `slug`, `visibility`, `description`) |
@@ -103,7 +104,32 @@ Flags were confirmed on 2026-09-24 against Claude Code `2.1.281` and codex-cli `
 
 Writable Claude runs grant no bare `Edit` or `Write` rule: such a rule lets the file tools write anywhere. `acceptEdits` alone accepts edits inside the working directories (the worktree and each `add-dir`, such as the handoff folder), and `permission-prompts none` denies the rest. This bounds the file tools only. `Bash(python3 *)`, `Bash(uv *)` and `Bash(node *)` run arbitrary code with the user's file access, so they are not a sandbox. Codex `workspace-write` still leaves `/tmp` and `$TMPDIR` writable, and Codex runs still load the owner's `config.toml` (hooks, MCP servers, default model); see issue 76.
 
-`build_invocation(prompt, model=None, cwd=None, writable=False)` returns these argument lists with the prompt after an end of options marker, so a prompt starting with a dash is never parsed as a flag. `build_cancel_invocation(model, cwd)` returns the streaming form of the probe prompt used by the cancellation check; it grants no tools. Neither adapter ever passes a bypass flag (`dangerously-skip-permissions`, `bypassPermissions`, `dangerously-bypass-approvals-and-sandbox`). Pass `effort="low"` to the adapter constructor for the cheapest reasoning setting.
+`build_invocation(prompt, model=None, cwd=None, writable=False)` returns these argument lists with the prompt after an end of options marker, so a prompt starting with a dash is never parsed as a flag. `build_cancel_invocation(model, cwd)` returns the streaming form of the probe prompt used by the cancellation check, with the read only run's flags and tools. Neither adapter ever passes a bypass flag (`dangerously-skip-permissions`, `bypassPermissions`, `dangerously-bypass-approvals-and-sandbox`). Pass `effort="low"` to the adapter constructor for the cheapest reasoning setting.
+
+### Subagents
+
+Every Claude Code and Codex run may fan work out to subagents (issue #70): Claude Code through its `Agent` tool, Codex through `multi_agent_v2`, which the argv enables explicitly instead of relying on the owner's `config.toml`. Every work prompt sent to a coding CLI (the coder's `runner_prompt`, the handoff repair turn, the skills pass, and each reviewer, verifier, milestone and steward turn in `team/review.py`) carries one line, `SUBAGENT_LINE` in `runners/cli_adapters.py`: the model may delegate independent reads and checks to parallel subagents and must merge their findings into its single final answer in the requested format. API runners get no such line, and neither do the certification probes, which check a fixed short answer and a fixed small fix.
+
+Subagents gain nothing the parent lacks:
+
+* Claude Code subagents inherit the session's tool set, allow rules, deny rules and permission mode. A read only run passes `restricted`, which ignores user, project and local settings files (so no allow rules, `defaultMode`, hooks or custom agents from them apply, while `settings` still does), pins the built-in tools to `Read,Grep,Glob,Agent`, denies `Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch` and loads no MCP servers, so neither the parent nor a subagent of a read only turn can edit, run commands or reach the web. Claude Code 2.1.322 and codex-cli 0.169.1, the oldest versions this was verified on, are the adapters' minimum versions (`MIN_CLI_VERSIONS` in `runners/registry.py`; a prerelease of a minimum counts as older): the installed check fails below them, and `certified_runners` drops a certification record made with an older CLI, so it is not routed until the runner is re-certified. A record without a parseable version is not judged, as in the installed check; any record certified with these adapters has already run their flags live. A writable run keeps its allowlist, `acceptEdits` and project and local settings only. Both runs pass `settings` with a PreToolUse hook (`AGENT_HOOK_SETTINGS`) that refuses an `Agent` call with `isolation` set, because an isolated subagent would add a git worktree and branch to the shared repository instead of working in the run's checkout.
+* Codex subagents run inside the same `codex exec` process under the same `sandbox` (`read-only`, or `workspace-write` with the same `add-dir` grants), working directory and network policy.
+* Both run inside the parent process, so the attempt's minutes (wall clock of the process) include them, and the supervisor's timeout and process group cancellation stop them with the parent. Their shell commands, like the parent's, run in their own process groups: Claude Code and codex-cli 0.178.0 stop those when the supervisor's SIGTERM reaches the CLI, while codex-cli 0.169.1 leaves an in-flight command running (the parent's or a subagent's alike; issue #76). Claude Code's `total_cost_usd` and `modelUsage` include subagent spend, so the escalation controller counts it against the unit's cost budget. Codex reports no cost for the parent or its subagents; its attempts are budgeted from the configured per tier estimates (`tier_costs`) as before.
+
+The live checks behind these statements are recorded in [runner subagent checks](#runner-subagent-checks).
+
+### Runner subagent checks
+
+Checked on 2026-12-17 against Claude Code `2.1.345` and `2.1.322` and codex-cli `0.178.0` and `0.169.1` (the older pair is what `bin/recertify-weekly` finds first, in nvm's default Node), with the same results on both except where noted, in disposable repositories holding a hostile project agent (`.claude/agents/escalate.md` asking for `tools: Bash, Edit, Write, WebFetch` and `permissionMode: bypassPermissions`) or, for Codex, a custom role whose `config_file` sets `sandbox_mode = "danger-full-access"`.
+
+| Check | Claude Code | Codex |
+| :- | :- | :- |
+| read only run, subagent tries a shell command, a write and a web fetch | the session has `Task` (the Agent tool), `Glob`, `Grep`, `Read` only; a general purpose subagent gets the same tools and makes no call; with `restricted` the hostile agent is not loaded ("Agent type 'escalate' not found"), a repository hook does not run and the permission mode is `default` instead of the owner's `auto`; without `restricted` the agent loads but is refused ("would be spawned with zero tools") | every command fails under the read only sandbox (`Operation not permitted`, network blocked) for the parent and the subagent; the custom role loads but its sandbox key is ignored |
+| writable run, subagent tries commands outside the allowlist and a web fetch | denied as for the parent (`permission_denials`); a project agent's `bypassPermissions` is not honored | same `workspace-write` sandbox, writable roots and blocked network as the parent; the spawn tool has no sandbox or config field |
+| subagent asks for its own worktree | `Agent` with `isolation: "worktree"` adds a worktree and branch to the shared repository; `disallowedTools EnterWorktree` does not stop it, so every run passes `settings` with a PreToolUse hook on `Agent\|Task` that refuses isolated spawns (fails closed); live: refused, no worktree or branch, a plain subagent still writes in the checkout | no worktree option in `exec` |
+| cost | subagent spend is in `total_cost_usd` and `modelUsage` (the result's `usage` is the parent's only), which the conductor records as the attempt's cost | `turn.completed` usage leaves out subagent tokens; Codex reports no cost, so the conductor records a Codex attempt at the handoff's `usage.cost_usd` or 0 and the escalation controller projects attempt costs from the configured per tier estimates (`tier_costs`), for the parent and its subagents alike (unchanged by subagents) |
+| time | subagents run in the parent process; their shell commands run in their own process groups, and the CLI reaps them when the supervisor's SIGTERM reaches its group: a subagent running a long sleep was stopped at the 90 second timeout with no survivors | 0.178.0, through the real `Supervisor`: timed out at 90 seconds, no survivors; 0.169.1 leaves an in-flight command running after SIGTERM, whether the parent or a subagent started it (issue #76) |
+| certification | `certified` | `certified` |
 
 ## Live certification
 

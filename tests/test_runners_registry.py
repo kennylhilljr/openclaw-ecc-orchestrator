@@ -52,6 +52,23 @@ class RegistryTests(unittest.TestCase):
         self.assertIn("not_configured", reasons["kimi"])
         self.assertIn("invalid", reasons["groq"])
 
+    def test_records_from_cli_versions_older_than_the_adapter_flags_are_not_routed(self):
+        """Issue #70 review: read-only and cancel argv need Claude Code flags verified from 2.1.322 and Codex
+        multi_agent_v2 verified from 0.169.1; an unexpired record made with an older CLI must not stay routable."""
+        records = [record("claude", version="2.1.281 (Claude Code)"), record("codex", version="codex-cli 0.158.0-alpha.7")]
+        certified, excluded = registry.certified_runners(records, now=NOW)
+        self.assertEqual(certified, {})
+        reasons = {e["runner"]: e["reason"] for e in excluded}
+        self.assertIn("older than the minimum 2.1.322", reasons["claude"])
+        self.assertIn("re-certify", reasons["codex"])
+        prerelease = [record("codex", version="codex-cli 0.169.1-alpha.2")]
+        self.assertIn("0.169.1-alpha.2, older than the minimum 0.169.1",
+                      registry.certified_runners(prerelease, now=NOW)[1][0]["reason"])
+        records = [record("claude", version="2.1.322 (Claude Code)"), record("codex", version="codex-cli 0.169.1"),
+                   record("gemini", version="0.1"), record("kimi", version=None)]
+        certified, excluded = registry.certified_runners(records, now=NOW)
+        self.assertEqual(sorted(certified), ["claude", "codex", "gemini", "kimi"], excluded)
+
     def test_policy_roles(self):
         self.assertNotIn("author", registry.get_profile("openrouter").roles)
         self.assertIn("fallback", registry.get_profile("openrouter").roles)
