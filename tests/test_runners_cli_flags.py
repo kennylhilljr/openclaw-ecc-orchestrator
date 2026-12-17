@@ -65,6 +65,16 @@ class ClaudeFlagTests(unittest.TestCase):
         self.assertNotIn("--dangerously-skip-permissions", argv)
         self.assertLess(argv.index("--allowedTools"), argv.index("--"))
 
+    def test_writable_file_tools_stay_inside_the_working_directories(self):
+        """Live finding (#76): a bare Edit or Write rule let a writable run write under /tmp. Without one,
+        acceptEdits accepts edits only inside the worktree and each --add-dir; the absent prompt denies the
+        rest."""
+        tools = ClaudeAdapter().build_invocation("x", writable=True)
+        tools = tools[tools.index("--allowedTools") + 1].split(",")
+        for name in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+            self.assertFalse([t for t in tools if t == name or t.startswith(name + "(")], name)
+        self.assertIn("Read", tools)
+
     def test_handoff_tokens_are_filled_with_the_attempt_path(self):
         from openclaw_ecc_orchestrator.runs.conductor import (
             HANDOFF_DIR_TOKEN, HANDOFF_PATH_TOKEN, fill_handoff_tokens)
@@ -191,6 +201,16 @@ class CodexFlagTests(unittest.TestCase):
                 self.assertIn('shell_environment_policy.set.UV_OFFLINE="1"', overrides)
                 self.assertEqual(overrides[0], 'model_reasoning_effort="low"')
                 self.assertLess(argv.index("-c"), argv.index("--"))
+
+    def test_exec_never_asks_for_approval(self):
+        """Live finding (#76): the owner's config.toml set approval_policy "on-failure", so a sandbox denial
+        became an approval request nobody could answer. Every exec run pins "never"."""
+        for writable in (False, True):
+            with self.subTest(writable=writable):
+                argv = CodexAdapter().build_invocation("x", cwd="/w/repo", writable=writable)
+                overrides = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
+                self.assertIn('approval_policy="never"', overrides)
+                self.assertLess(argv.index('approval_policy="never"'), argv.index("--"))
 
     def test_writable_worktree_grants_the_common_git_dir(self):
         """In a linked worktree .git is a pointer file; the grant must be the common .git."""

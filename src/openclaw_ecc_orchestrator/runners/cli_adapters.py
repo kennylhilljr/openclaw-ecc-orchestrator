@@ -329,7 +329,11 @@ class ClaudeAdapter(CliAdapter):
     # node: repositories with Node tooling (hooks, `node --test`, `node tools/sdd/cli.mjs check`) put it in
     # their acceptance commands; without it every attempt was refused and the unit stopped with
     # runner_needs_user (live finding, research-mcp#1). Like uv it runs code python3 already could.
-    edit_tools = ("Read,Edit,Write,Skill,Bash(git *),Bash(python3 *),Bash(uv *),Bash(node *),Bash(gitleaks *),"
+    # No bare Edit or Write: an unscoped rule allowed those tools to write
+    # anywhere (live finding, #76: a writable run wrote under /tmp). acceptEdits
+    # alone accepts edits inside the working directories (the worktree and each
+    # --add-dir, such as the handoff folder) and the absent prompt denies the rest.
+    edit_tools = ("Read,Skill,Bash(git *),Bash(python3 *),Bash(uv *),Bash(node *),Bash(gitleaks *),"
                   "Bash(tools/ci.sh),Bash(tools/ci.sh *),Bash(./tools/ci.sh),Bash(./tools/ci.sh *)")
 
     def _base(self, model, output_format="json"):
@@ -474,6 +478,10 @@ class CodexAdapter(CliAdapter):
         # cache: a fresh checkout's `uv run` otherwise fetches its build
         # backend from PyPI and fails (live finding, rm-m0b M0-02 verifier).
         argv += ["-c", 'shell_environment_policy.set.UV_OFFLINE="1"']
+        # The owner's config.toml may set another approval policy (for example
+        # "on-failure"); exec has nobody to approve, so a sandbox denial goes
+        # straight back to the agent instead of an approval request (#76).
+        argv += ["-c", 'approval_policy="never"']
         return argv + ["--", prompt]
 
     def parse_auth(self, result):
