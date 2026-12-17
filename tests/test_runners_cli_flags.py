@@ -93,6 +93,8 @@ class ClaudeFlagTests(unittest.TestCase):
             self.assertIn(tool, denied)
         self.assertNotIn("Agent", denied)
         self.assertIn("--strict-mcp-config", argv)
+        self.assertIn("--restricted", argv)  # no user, project or local settings: no hooks, agents or auto mode
+        self.assertNotIn("--restricted", ClaudeAdapter().build_invocation("x", writable=True))
         self.assertNotIn("--mcp-config", argv)
         self.assertNotIn("--allowedTools", argv)
         self.assertNotIn("--permission-mode", argv)

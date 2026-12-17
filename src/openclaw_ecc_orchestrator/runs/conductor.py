@@ -52,7 +52,7 @@ from ..process import health as H
 from ..routing.classify import classify
 from ..routing.escalation import AttemptOutcome, EscalationController, cost_grant, owner_grant, replay
 from ..routing.selection import review_satisfies, select_reviewer, select_runner
-from ..runners.cli_adapters import git_write_dir
+from ..runners.cli_adapters import SUBAGENT_LINE, git_write_dir
 from ..runners.registry import model_family
 from ..worktrees.git import git_out, rev_exists, run_git
 from ..worktrees.shared_skills import SharedSkillsError, dirty_shared_skills, init_shared_skills
@@ -574,7 +574,7 @@ class Conductor:
             + ", ".join(files) + ". Run the unit's acceptance commands ("
             + "; ".join((plan_unit.get("acceptance") or {}).get("commands") or [])
             + ") after any fix, commit each fix on this branch with a message starting \"Skills pass:\", and never "
-            "push, switch branches or touch other files. Finish with one line: ECC_SKILLS "
+            "push, switch branches or touch other files. " + SUBAGENT_LINE + " Finish with one line: ECC_SKILLS "
             '{"simplify": "...", "verify": "...", "code_review": "..."' + (', "security_review": "..."' if high else "")
             + '} summarizing what each found and changed.')
         if self.skills_pass_argv is not None:

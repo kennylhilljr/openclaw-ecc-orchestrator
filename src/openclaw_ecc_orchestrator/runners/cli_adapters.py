@@ -337,7 +337,8 @@ class CliAdapter:
 
 
 class ClaudeAdapter(CliAdapter):
-    """Claude Code print mode (flags confirmed against Claude Code 2.1.281).
+    """Claude Code print mode (flags confirmed against Claude Code 2.1.281; the
+    subagent and read only flags against 2.1.345).
 
     ``--permission-prompts none`` makes anything that would prompt be denied
     instead of waiting for an absent host, ``--no-session-persistence`` keeps
@@ -345,8 +346,11 @@ class ClaudeAdapter(CliAdapter):
     ``--json`` pins that.
     """
     name = "claude"
-    # 2.1.112 lacks --permission-prompts (seen 2026-10-18); 2.1.281 is verified.
-    min_version = (2, 1, 281)
+    # 2.1.112 lacks --permission-prompts (seen 2026-10-18). 2.1.345 is the
+    # version the subagent containment (--restricted, --tools, the Agent hook)
+    # was verified against (issue #70); to roll back, restore (2, 1, 281) and
+    # drop --restricted from read only runs.
+    min_version = (2, 1, 345)
     version_argv = ["claude", "--version"]
     auth_argv = ["claude", "auth", "status", "--json"]
     credential_env = ("HOME", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR")
@@ -369,12 +373,13 @@ class ClaudeAdapter(CliAdapter):
     # deny rules, so they gain nothing the parent lacks (issue #70).
     edit_tools = ("Read,Skill,Agent,Bash(git *),Bash(python3 *),Bash(uv *),Bash(node *),Bash(gitleaks *),"
                   "Bash(tools/ci.sh),Bash(tools/ci.sh *),Bash(./tools/ci.sh),Bash(./tools/ci.sh *)")
-    # Read only runs (reviews, milestone consults, the cheap probes) load the
-    # owner's user settings, whose allow rules and default mode could grant
-    # edits, shell or web access. Pin the built-in tools to reading plus
-    # subagents, deny the rest outright (deny rules also bind subagents,
-    # whatever permission mode a custom agent asks for) and load no MCP
-    # servers (issue #70).
+    # Read only runs (reviews, milestone consults, the cheap probes) must not
+    # edit, run commands or reach the web, nor may their subagents (issue #70).
+    # --restricted ignores user, project and local settings files, so neither
+    # the owner's allow rules and default mode (auto) nor a repository's hooks
+    # or custom agents apply; --settings (the Agent hook) still does. --tools
+    # pins the built-in tools to reading plus subagents, the deny rules bind
+    # subagents whatever permission mode they ask for, and no MCP server loads.
     read_tools = "Read,Grep,Glob,Agent"
     read_denied_tools = "Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch"
 
@@ -399,7 +404,7 @@ class ClaudeAdapter(CliAdapter):
             argv += ["--setting-sources", "project,local",
                      "--permission-mode", "acceptEdits", "--allowedTools", self.edit_tools]
         else:
-            argv += ["--strict-mcp-config", "--tools", self.read_tools,
+            argv += ["--restricted", "--strict-mcp-config", "--tools", self.read_tools,
                      "--disallowedTools", self.read_denied_tools]
         return argv + ["--", prompt]
 

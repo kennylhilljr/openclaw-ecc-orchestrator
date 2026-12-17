@@ -167,6 +167,9 @@ class V5Tests(DriveBase):
         self.assertEqual(unit["annotations"]["verification"]["head"], record["head_after"])
         self.assertIn("/simplify, /verify and /code-review", seen["prompt"])
         self.assertIn("a.txt", seen["prompt"])
+        from openclaw_ecc_orchestrator.runners.cli_adapters import SUBAGENT_LINE
+        self.assertEqual(seen["prompt"].count(SUBAGENT_LINE), 1)  # issue #70
+        self.assertLess(seen["prompt"].index(SUBAGENT_LINE), seen["prompt"].index("ECC_SKILLS"))
 
     def test_lease_is_kept_through_a_skills_pass_longer_than_the_lease(self):
         """Live finding rm-m0b M0-02: a six minute skills pass outlived the five minute lease and
