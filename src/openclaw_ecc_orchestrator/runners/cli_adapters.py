@@ -395,21 +395,23 @@ class ClaudeAdapter(CliAdapter):
             argv += ["--effort", self.effort]
         return argv
 
+    def _read_only(self):
+        return ["--settings", AGENT_HOOK_SETTINGS, "--restricted", "--strict-mcp-config",
+                "--tools", self.read_tools, "--disallowedTools", self.read_denied_tools]
+
     def build_invocation(self, prompt, model=None, cwd=None, writable=False):
-        argv = self._base(model) + ["--settings", AGENT_HOOK_SETTINGS]
-        if writable:
-            # Project and local settings only: the owner's user-level plugins and hooks
-            # (for example a guardrail that refuses edits to any file named secrets.py)
-            # must not decide what an ECC unit may write (live finding, rmcp-m0f M0-05).
-            argv += ["--setting-sources", "project,local",
-                     "--permission-mode", "acceptEdits", "--allowedTools", self.edit_tools]
-        else:
-            argv += ["--restricted", "--strict-mcp-config", "--tools", self.read_tools,
-                     "--disallowedTools", self.read_denied_tools]
-        return argv + ["--", prompt]
+        if not writable:
+            return self._base(model) + self._read_only() + ["--", prompt]
+        # Project and local settings only: the owner's user-level plugins and hooks
+        # (for example a guardrail that refuses edits to any file named secrets.py)
+        # must not decide what an ECC unit may write (live finding, rmcp-m0f M0-05).
+        return self._base(model) + [
+            "--settings", AGENT_HOOK_SETTINGS, "--setting-sources", "project,local",
+            "--permission-mode", "acceptEdits", "--allowedTools", self.edit_tools, "--", prompt]
 
     def build_cancel_invocation(self, model=None, cwd=None):
-        return self._base(model, "stream-json") + ["--", PROBE_PROMPT]
+        # A read only run like the inference probe, in streaming output mode.
+        return self._base(model, "stream-json") + self._read_only() + ["--", PROBE_PROMPT]
 
     def parse_auth(self, result):
         try:

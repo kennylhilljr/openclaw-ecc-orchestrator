@@ -106,9 +106,9 @@ class ClaudeFlagTests(unittest.TestCase):
         and branch to the shared repository; --disallowedTools EnterWorktree did not stop it. Every run carries
         a PreToolUse hook that refuses isolated spawns and fails closed on input it cannot read."""
         import subprocess
-        for writable in (False, True):
-            with self.subTest(writable=writable):
-                argv = ClaudeAdapter().build_invocation("x", writable=writable)
+        for argv in (ClaudeAdapter().build_invocation("x"), ClaudeAdapter().build_invocation("x", writable=True),
+                     ClaudeAdapter().build_cancel_invocation("haiku")):
+            with self.subTest(argv=argv[:6]):
                 settings = json.loads(argv[argv.index("--settings") + 1])
                 self.assertLess(argv.index("--settings"), argv.index("--"))
         (entry,) = settings["hooks"]["PreToolUse"]
@@ -170,6 +170,11 @@ class ClaudeFlagTests(unittest.TestCase):
         self.assertEqual(argv[-2:], ["--", PROBE_PROMPT])
         self.assertNotIn("--allowedTools", argv)
         self.assertNotIn("--dangerously-skip-permissions", argv)
+        # a read only run like the inference probe (issue #70 review)
+        read_only = ClaudeAdapter().build_invocation("x")
+        self.assertEqual(argv[argv.index("--settings"):argv.index("--")],
+                         read_only[read_only.index("--settings"):read_only.index("--")])
+        self.assertIn("--restricted", argv)
         self.assertEqual(argv[argv.index("--permission-prompts") + 1], "none")
         self.assertNotIn("--verbose", ClaudeAdapter().build_invocation("x"))
 
