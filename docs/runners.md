@@ -90,16 +90,18 @@ Flags were confirmed on 2026-09-24 against Claude Code `2.1.281` and codex-cli `
 | :- | :- | :- |
 | non interactive | `claude -p` with `output-format json` | `codex exec` with `json` (JSONL events) |
 | streaming (cancellation check) | `claude -p` with `output-format stream-json` and `verbose` | `codex exec` with `json` |
-| never block on prompts | `permission-prompts none` (anything that would prompt is denied) | exec has no interactive approvals |
+| never block on prompts | `permission-prompts none` (anything that would prompt is denied) | `-c approval_policy="never"`, so an `approval_policy` in the owner's `config.toml` cannot turn a sandbox denial into an approval request nobody can answer |
 | no session files | `no-session-persistence` | `ephemeral` |
 | model | `model <alias or id>` | `-m <slug>` |
 | reasoning effort | `effort low` | `-c model_reasoning_effort="low"` |
-| writable run | `permission-mode acceptEdits` and `allowedTools "Read,Edit,Write,Skill,Bash(git *),Bash(python3 *),Bash(uv *),Bash(node *),Bash(gitleaks *),Bash(tools/ci.sh *)"` | `sandbox workspace-write` and `add-dir <repo>/.git` (workspace-write keeps `.git` read only, so without it the agent cannot commit) |
+| writable run | `permission-mode acceptEdits` and `allowedTools "Read,Skill,Bash(git *),Bash(python3 *),Bash(uv *),Bash(node *),Bash(gitleaks *),Bash(tools/ci.sh *)"` | `sandbox workspace-write` and `add-dir <repo>/.git` (workspace-write keeps `.git` read only, so without it the agent cannot commit) |
 | read only run | default tools, prompts denied | `sandbox read-only` |
 | working directory | process cwd | `-C <dir>` plus process cwd |
 | authentication | `claude auth status` with `json` (`loggedIn`, `authMethod`) | `codex login status` |
 | model catalog | none (aliases) | `codex debug models` (JSON, `slug`, `visibility`, `description`) |
 | cost | `total_cost_usd`, `usage`, `modelUsage` in the result | token `usage` on `turn.completed`, no cost |
+
+Writable Claude runs grant no bare `Edit` or `Write` rule: such a rule lets the file tools write anywhere. `acceptEdits` alone accepts edits inside the working directories (the worktree and each `add-dir`, such as the handoff folder), and `permission-prompts none` denies the rest. This bounds the file tools only. `Bash(python3 *)`, `Bash(uv *)` and `Bash(node *)` run arbitrary code with the user's file access, so they are not a sandbox. Codex `workspace-write` still leaves `/tmp` and `$TMPDIR` writable, and Codex runs still load the owner's `config.toml` (hooks, MCP servers, default model); see issue 76.
 
 `build_invocation(prompt, model=None, cwd=None, writable=False)` returns these argument lists with the prompt after an end of options marker, so a prompt starting with a dash is never parsed as a flag. `build_cancel_invocation(model, cwd)` returns the streaming form of the probe prompt used by the cancellation check; it grants no tools. Neither adapter ever passes a bypass flag (`dangerously-skip-permissions`, `bypassPermissions`, `dangerously-bypass-approvals-and-sandbox`). Pass `effort="low"` to the adapter constructor for the cheapest reasoning setting.
 
