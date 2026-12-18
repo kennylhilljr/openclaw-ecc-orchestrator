@@ -1,0 +1,43 @@
+{
+  "units": [
+    {
+      "schema_version": "1.0",
+      "id": "ORC-01",
+      "title": "Optional spec_refs on work units",
+      "description": "Add an optional spec_refs list of requirement ids to the work unit schema and a spec.ref_unresolved plan lint finding when a listed id is missing from the spec named in the repository policy. Absent field means no change in behavior. Update schemas.py and schemas/work_unit.schema.json together.",
+      "depends_on": [],
+      "scope": {
+        "files": [
+          "src/openclaw_ecc_orchestrator/schemas.py",
+          "schemas/work_unit.schema.json",
+          "src/openclaw_ecc_orchestrator/runs/plan_lint.py",
+          "tests/test_plan_lint_spec_refs.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_plan_lint_spec_refs tests.test_schemas_json"
+        ]
+      },
+      "risk": "medium",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 1,
+        "maximum_tier": 2,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 45,
+        "maximum_cost_usd": 2.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "traits": [
+        "architecture"
+      ]
+    }
+  ]
+}

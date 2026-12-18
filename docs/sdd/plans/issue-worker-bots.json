@@ -1,0 +1,371 @@
+{
+  "units": [
+    {
+      "schema_version": "1.0",
+      "id": "PRB-01",
+      "title": "Reviewer sees the originating issue and plan",
+      "description": "In prbot fetch body and closingIssuesReferences with the PR, add the issue title, body and plan units (from the iwb plan file for bot/<n>-... branches) as a requirements section of the review prompt, and tell the reviewer to report P1 when a stated requirement is unmet. Same single model call.",
+      "depends_on": [],
+      "scope": {
+        "files": [
+          "prbot",
+          "tests/test_prbot.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_prbot"
+        ]
+      },
+      "risk": "medium",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 1,
+        "maximum_tier": 2,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 45,
+        "maximum_cost_usd": 2.0
+      },
+      "rollback": "Revert the commit; the change is additive."
+    },
+    {
+      "schema_version": "1.0",
+      "id": "PRB-02",
+      "title": "prbot polling cost",
+      "description": "Persist done for repo#n@sha once nothing is left to review and return early on later passes, and fetch labels in the pr list call. Align the installed and repository plists and fix the README line about the queue job.",
+      "depends_on": [
+        "PRB-01"
+      ],
+      "scope": {
+        "files": [
+          "prbot",
+          "integrations/launchd/com.kennylhilljr.prbot-watch.plist",
+          "README.md",
+          "tests/test_prbot.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_prbot"
+        ]
+      },
+      "risk": "medium",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 40,
+        "maximum_cost_usd": 1.5
+      },
+      "rollback": "Revert the commit; the change is additive."
+    },
+    {
+      "schema_version": "1.0",
+      "id": "PRB-03",
+      "title": "Alert on repeated review failure",
+      "description": "Store fail_n and first_failed with each failed result, call openclaw_attention once when fail_n reaches 3, and make cmd_watch exit non-zero when any result failed.",
+      "depends_on": [
+        "PRB-02"
+      ],
+      "scope": {
+        "files": [
+          "prbot",
+          "tests/test_prbot.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_prbot"
+        ]
+      },
+      "risk": "low",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 30,
+        "maximum_cost_usd": 1.0
+      },
+      "rollback": "Revert the commit; the change is additive."
+    },
+    {
+      "schema_version": "1.0",
+      "id": "IWB-01",
+      "title": "Stall detection for PR waits",
+      "description": "Record wait_since on the first wait in review_prs and clear it otherwise. Past a per-reason threshold (2h no review, 6h checks) call attention once, guarded by alerted_at. Apply the same rule to analysis_failed_at and work_failed_at entries older than 3h.",
+      "depends_on": [],
+      "scope": {
+        "files": [
+          "iwb",
+          "tests/test_iwb.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_iwb"
+        ]
+      },
+      "risk": "medium",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 1,
+        "maximum_tier": 2,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 45,
+        "maximum_cost_usd": 2.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "traits": [
+        "concurrency"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "IWB-02",
+      "title": "Retry backoff with a failure counter and one alert",
+      "description": "Keep fail_count per entry, delay min(RETRY_AFTER x 2^n, 6h), shorter first retry for transient errors, quota aware where quota_reset exists, and call attention once at 5 failures. Failures that never touch attempts today must count.",
+      "depends_on": [
+        "IWB-01"
+      ],
+      "scope": {
+        "files": [
+          "iwb",
+          "tests/test_iwb.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_iwb"
+        ]
+      },
+      "risk": "medium",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 45,
+        "maximum_cost_usd": 2.0
+      },
+      "rollback": "Revert the commit; the change is additive."
+    },
+    {
+      "schema_version": "1.0",
+      "id": "IWB-03",
+      "title": "Structured event log for cost and time",
+      "description": "Append one JSON line per transition (ts, key, step, outcome, duration_s, runner, cost_usd when reported, attempt) to the issue-worker-bots state events.jsonl from mark(), merge_now and needs_kenny, and record picked_up_at at intake so issue to merge time and idle time can be computed.",
+      "depends_on": [
+        "IWB-02"
+      ],
+      "scope": {
+        "files": [
+          "iwb",
+          "tests/test_iwb.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_iwb"
+        ]
+      },
+      "risk": "low",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 45,
+        "maximum_cost_usd": 2.0
+      },
+      "rollback": "Revert the commit; the change is additive."
+    },
+    {
+      "schema_version": "1.0",
+      "id": "IWB-04",
+      "title": "Merge gate requires red at base for non-mechanical units",
+      "description": "Store red per acceptance command in the approval entry and have merge_now require at least one command per non-mechanical unit that failed at base and passes at head. Have the analysis prompt emit criteria with covered_by_unit and reject plans that leave an issue checkbox uncovered. The plan lint acceptance.vacuous finding in the orchestrator covers the static half.",
+      "depends_on": [
+        "IWB-03"
+      ],
+      "scope": {
+        "files": [
+          "iwb",
+          "tests/test_iwb.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_iwb"
+        ]
+      },
+      "risk": "high",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 1,
+        "maximum_tier": 2,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 60,
+        "maximum_cost_usd": 3.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "traits": [
+        "architecture"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "IWB-05",
+      "title": "Re-check PR scope in pr_gate",
+      "description": "Add set(files) is a subset of the union of unit scope files to pr_gate by reusing scope_problems. No new API calls because files is already fetched.",
+      "depends_on": [
+        "IWB-04"
+      ],
+      "scope": {
+        "files": [
+          "iwb",
+          "tests/test_iwb.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_iwb"
+        ]
+      },
+      "risk": "low",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 30,
+        "maximum_cost_usd": 1.0
+      },
+      "rollback": "Revert the commit; the change is additive."
+    },
+    {
+      "schema_version": "1.0",
+      "id": "IWB-06",
+      "title": "Alert delivery fallback and rejected queue alerts",
+      "description": "When attention returns False append the event to attention-fallback.jsonl, write tracebacks to a per-run log instead of short(e, 300), and call attention once when a queue file moves to -rejected with its reason.",
+      "depends_on": [
+        "IWB-05",
+        "PRB-03"
+      ],
+      "scope": {
+        "files": [
+          "iwb",
+          "prbot",
+          "tests/test_iwb.py",
+          "tests/test_prbot.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_iwb tests.test_prbot"
+        ]
+      },
+      "risk": "low",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 45,
+        "maximum_cost_usd": 2.0
+      },
+      "rollback": "Revert the commit; the change is additive."
+    },
+    {
+      "schema_version": "1.0",
+      "id": "IWB-07",
+      "title": "Intake trust visibility and fewer API calls",
+      "description": "Log a per-pass count of issues refused as untrusted by login, alert once per bot-shaped login that is refused, load config once per pass, and cache label_added_by by repo#n and label timestamp.",
+      "depends_on": [
+        "IWB-06"
+      ],
+      "scope": {
+        "files": [
+          "iwb",
+          "tests/test_iwb.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_iwb"
+        ]
+      },
+      "risk": "low",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 40,
+        "maximum_cost_usd": 1.5
+      },
+      "rollback": "Revert the commit; the change is additive."
+    }
+  ]
+}
