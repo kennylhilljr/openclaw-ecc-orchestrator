@@ -1,0 +1,329 @@
+{
+  "units": [
+    {
+      "schema_version": "1.0",
+      "id": "ECC-01",
+      "title": "ecc drift: read-only version and config drift report",
+      "description": "Add an ecc drift subcommand to lib/ecctools.py that compares stack.conf pins (OPENCLAW_PKG, CLI versions, a new ECC_VERSION) with installed versions, both ECC installs (Claude Code and Codex), unpinned npx or @latest entries in MCP configs, and installed launchd plists against machine/launchd templates. It prints warnings and exits 0. Call it from s_verify in bootstrap.sh and from the weekly recertify job.",
+      "depends_on": [],
+      "scope": {
+        "files": [
+          "lib/ecctools.py",
+          "bootstrap.sh",
+          "stack.conf",
+          "tests/test_ecc_drift.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_ecc_drift"
+        ]
+      },
+      "risk": "medium",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 1,
+        "maximum_tier": 2,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 45,
+        "maximum_cost_usd": 2.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "spec_refs": [
+        "REQ-ECC-001"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "ECC-02",
+      "title": "Spec, PRD and test plan templates with ids",
+      "description": "Add kit/docs/SPEC-TEMPLATE.md (EARS requirements with REQ ids), PRD-TEMPLATE.md and TEST-PLAN-TEMPLATE.md (AT ids mapped to REQ ids) so the {{SPEC}}, {{PRD}} and {{TEST_PLAN}} placeholders in team.json and config.yaml resolve. kit-new copies them in.",
+      "depends_on": [
+        "ECC-01"
+      ],
+      "scope": {
+        "files": [
+          "kit/docs/SPEC-TEMPLATE.md",
+          "kit/docs/PRD-TEMPLATE.md",
+          "kit/docs/TEST-PLAN-TEMPLATE.md",
+          "lib/ecctools.py",
+          "tests/test_kit_templates.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_kit_templates"
+        ]
+      },
+      "risk": "low",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 30,
+        "maximum_cost_usd": 1.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "traits": [
+        "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-ECC-002"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "ECC-03",
+      "title": "ecc spec-lint: requirement to test traceability",
+      "description": "Add ecc spec-lint to lib/ecctools.py: every REQ id in the spec appears in a plan Criteria cell, every AT id appears in a test docstring, and orphans are listed. Pure text scan, exit 1 on findings so CI fails instead of a person noticing.",
+      "depends_on": [
+        "ECC-02"
+      ],
+      "scope": {
+        "files": [
+          "lib/ecctools.py",
+          "tests/test_spec_lint_cmd.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_spec_lint_cmd"
+        ]
+      },
+      "risk": "medium",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 40,
+        "maximum_cost_usd": 1.5
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "spec_refs": [
+        "REQ-ECC-003"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "ECC-04",
+      "title": "Hooks: async observers, narrower matchers",
+      "description": "In the settings merge, set async true on observer and logging hooks that never block, and narrow .* matchers to Bash|Write|Edit|MultiEdit where the hook only inspects writes or commands. Keep gateguard and safety hooks synchronous. Verify the claim against the live files first; the audit read them from a cache and one finding did not match this repo's .claude/settings.json.",
+      "depends_on": [],
+      "scope": {
+        "files": [
+          "lib/merge_settings.py",
+          "tests/test_merge_settings.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_merge_settings"
+        ]
+      },
+      "risk": "medium",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 1,
+        "maximum_tier": 2,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 45,
+        "maximum_cost_usd": 2.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "traits": [
+        "concurrency"
+      ],
+      "spec_refs": [
+        "REQ-ECC-004"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "ECC-05",
+      "title": "gh-command drain: backstop interval, dead letter, templated plist",
+      "description": "Keep QueueDirectories, raise StartInterval to 21600 as a backstop, move a request file to a dead-letter folder after N failed attempts so launchd cannot loop on it, and render the plist from a template instead of hardcoded /Users paths and a Node patch version.",
+      "depends_on": [
+        "ECC-03"
+      ],
+      "scope": {
+        "files": [
+          "machine/launchd/com.kennylhilljr.openclaw-gh-command.plist",
+          "lib/gh_command_drain.py",
+          "bootstrap.sh",
+          "tests/test_gh_command_drain.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_gh_command_drain"
+        ]
+      },
+      "risk": "medium",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 45,
+        "maximum_cost_usd": 2.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "spec_refs": [
+        "REQ-ECC-005"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "ECC-06",
+      "title": "Budget and routing defaults",
+      "description": "Lower max_cost_usd_per_unit in kit team.json from 10 to 5 to match plan-json unit_defaults, assign the advanced tier only to Risk=high rows, point gemini standard at a non-lite flash model, and confirm whether reviewer panels short circuit; if not, run two members and call the third only on disagreement.",
+      "depends_on": [],
+      "scope": {
+        "files": [
+          "kit/.orchestration/team.json",
+          "kit/.orchestration/plan-json.json",
+          "tests/test_kit_defaults.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_kit_defaults"
+        ]
+      },
+      "risk": "medium",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 30,
+        "maximum_cost_usd": 1.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "spec_refs": [
+        "REQ-ECC-006"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "ECC-07",
+      "title": "Pin ECC and bump the OpenClaw pin",
+      "description": "Add ECC_VERSION=2.2.2 to stack.conf and make s_ecc warn on mismatch with claude plugin list. Move OPENCLAW_PKG to the certified version once the weekly recertify passes on it.",
+      "depends_on": [
+        "ECC-05"
+      ],
+      "scope": {
+        "files": [
+          "stack.conf",
+          "bootstrap.sh",
+          "tests/test_stack_pins.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_stack_pins"
+        ]
+      },
+      "risk": "low",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 30,
+        "maximum_cost_usd": 1.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "traits": [
+        "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-ECC-007"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "ECC-08",
+      "title": "CI: Linux for Python-only checks",
+      "description": "Run the Python-only checks on ubuntu-latest and keep macos only for tests that need security or launchctl, with the runner image pinned.",
+      "depends_on": [],
+      "scope": {
+        "files": [
+          ".github/workflows/check.yml",
+          "tests/test_ci_workflow.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_ci_workflow"
+        ]
+      },
+      "risk": "low",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 30,
+        "maximum_cost_usd": 1.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "traits": [
+        "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-ECC-008"
+      ]
+    }
+  ]
+}

@@ -311,6 +311,52 @@ def _segment_paths(tokens):
     return paths
 
 
+_NOOP_PROGRAMS = frozenset({"true", ":", "echo", "printf", "exit", "sleep"})
+_MASKING_TAILS = frozenset({"true", ":"})
+
+
+def _vacuous_reason(command):
+    """Why an acceptance command cannot fail, or None when it can.
+
+    Deterministic and string-only: the command is never run. A command is
+    vacuous when every segment starts with a program that does nothing useful
+    (``true``, ``echo``, ``exit 0``...), or when a trailing ``|| true`` /
+    ``; true`` swallows a real command's failure. Unparseable commands are
+    left to ``acceptance.command_unparseable``.
+    """
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return None
+    if not tokens:
+        return "the command is empty"
+    segments, current, operators = [], [], []
+    for token in tokens:
+        if token in {"&&", "||", "|", ";", "(", ")"}:
+            segments.append(current)
+            operators.append(token)
+            current = []
+        else:
+            current.append(token)
+    segments.append(current)
+    last_operator = operators[-1] if operators else None
+    tail = segments[-1]
+    if last_operator in {"||", ";"} and len(segments) > 1 and len(tail) == 1 \
+            and tail[0] in _MASKING_TAILS:
+        return "a trailing '%s %s' hides the failure of the command before it" % (
+            last_operator, tail[0])
+    if last_operator in {"||", ";"} and len(segments) > 1 and tail[:2] == ["exit", "0"]:
+        return "a trailing '%s exit 0' hides the failure of the command before it" % last_operator
+    programs = [segment[0] for segment in segments if segment]
+    if programs and all(program in _NOOP_PROGRAMS for program in programs):
+        return "every step is a no-op (%s), so the command cannot fail" % ", ".join(
+            sorted(set(programs)))
+    return None
+
+
 def _command_paths(command):
     """Extract repository-shaped path arguments from a shell command string."""
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
@@ -328,11 +374,15 @@ def _command_paths(command):
     return tuple(dict.fromkeys(paths))
 
 
-def lint_plan(plan, *, target_paths=(), policy=None):
+def lint_plan(plan, *, target_paths=(), policy=None, spec_ids=None):
     """Return stable sorted findings and their canonical SHA-256 digest.
 
     ``target_paths`` must be the repository-relative paths from the pinned
     target commit, not the caller's working tree.
+
+    ``spec_ids`` is an optional collection of requirement ids the project spec
+    defines. When given, every ``spec_refs`` entry of a unit must be in it
+    (``spec.ref_unresolved``); when None, ``spec_refs`` is not checked.
     """
     target_paths = tuple(sorted({normalize(path) for path in target_paths if path}))
     policy = policy or {}
@@ -412,6 +462,16 @@ def lint_plan(plan, *, target_paths=(), policy=None):
                 )
 
         for command in (unit.get("acceptance") or {}).get("commands", []):
+            if isinstance(command, str):
+                vacuous = _vacuous_reason(command)
+                if vacuous is not None:
+                    findings.append(
+                        _finding(
+                            "acceptance.vacuous",
+                            f"acceptance command {command!r} proves nothing: {vacuous}",
+                            unit_ids=[uid],
+                        )
+                    )
             try:
                 command_paths = _command_paths(command)
             except ValueError as exc:
@@ -445,6 +505,17 @@ def lint_plan(plan, *, target_paths=(), policy=None):
                             f"acceptance command path {path!r} is neither in scope nor in the target tree",
                             unit_ids=[uid],
                             paths=[path],
+                        )
+                    )
+
+        if spec_ids is not None:
+            for ref in unit.get("spec_refs") or []:
+                if isinstance(ref, str) and ref not in spec_ids:
+                    findings.append(
+                        _finding(
+                            "spec.ref_unresolved",
+                            f"spec_refs entry {ref!r} is not defined in the spec",
+                            unit_ids=[uid],
                         )
                     )
 

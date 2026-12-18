@@ -1,0 +1,255 @@
+{
+  "units": [
+    {
+      "schema_version": "1.0",
+      "id": "INF-01",
+      "title": "check_specs.py: machine-checkable spec and TODO lint",
+      "description": "Add scripts/check_specs.py (standard library only) run from check.sh. It checks TODO grammar and unique ids, that [!] items carry a blocker note, that referenced evidence files exist, that the Supersedes chain is acyclic with one Approved head, that approval pins resolve with git cat-file, and that spec section 8 examples validate against the orchestrator schemas when that repo is present.",
+      "depends_on": [],
+      "scope": {
+        "files": [
+          "scripts/check_specs.py",
+          "scripts/check.sh",
+          "tests/test_check_specs.py"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_check_specs"
+        ]
+      },
+      "risk": "medium",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 1,
+        "maximum_tier": 2,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 60,
+        "maximum_cost_usd": 2.5
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "spec_refs": [
+        "REQ-INF-001"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "INF-02",
+      "title": "Requirement and task ids",
+      "description": "Number the section 16 definition of done bullets (DOD-01...) and section 6 invariants (INV-n), give each TODO item an id such as P3-07 with Spec and Issue fields, and add a table of DOD id, evidence file and verifying command.",
+      "depends_on": [
+        "INF-01"
+      ],
+      "scope": {
+        "files": [
+          "MIGRATION_SPEC.md",
+          "TODO.md"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "scripts/check.sh"
+        ]
+      },
+      "risk": "low",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 30,
+        "maximum_cost_usd": 1.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "traits": [
+        "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-INF-002"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "INF-03",
+      "title": "ADR log",
+      "description": "Add docs/adr/NNNN-title.md (status, date, context, decision, supersedes) and backfill the decisions now scattered in TODO.md prose: OpenRouter parked, Kimi temperature 1 only, Groq out of the agent set, OpenClaw 9.6 chosen, pilot changed to Research MCP.",
+      "depends_on": [
+        "INF-01"
+      ],
+      "scope": {
+        "files": [
+          "docs/adr/0001-openrouter-parked.md",
+          "docs/adr/0002-kimi-temperature.md",
+          "docs/adr/0003-groq-out-of-agent-set.md",
+          "docs/adr/0004-openclaw-pin.md",
+          "docs/adr/0005-pilot-research-mcp.md"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "scripts/check.sh"
+        ]
+      },
+      "risk": "low",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 30,
+        "maximum_cost_usd": 1.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "traits": [
+        "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-INF-003"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "INF-04",
+      "title": "Fix contradictions in TEAM-DELIVERY-v8 and pin approval by normalized hash",
+      "description": "Say document instead of draft, correct rows 4 and 5 that still say approval is pending, add Supersedes v7 and Superseded by on both files, and pin approval to a commit plus a hash computed with the Status line stripped so it can match.",
+      "depends_on": [
+        "INF-01"
+      ],
+      "scope": {
+        "files": [
+          "docs/TEAM-DELIVERY-v8.md",
+          "docs/TEAM-DELIVERY-v7.md"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "scripts/check.sh"
+        ]
+      },
+      "risk": "low",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 30,
+        "maximum_cost_usd": 1.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "traits": [
+        "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-INF-004"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "INF-05",
+      "title": "Close stale TODO state",
+      "description": "Close or split the [~] items under Phase 4 that Phase 3 contradicts, remove volatile test counts, express the certification gate as latest record unexpired, and state one canonical economical worker gate in section 10 that section 16 references.",
+      "depends_on": [
+        "INF-02"
+      ],
+      "scope": {
+        "files": [
+          "TODO.md",
+          "MIGRATION_SPEC.md"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "scripts/check.sh"
+        ]
+      },
+      "risk": "low",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 30,
+        "maximum_cost_usd": 1.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "traits": [
+        "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-INF-005"
+      ]
+    },
+    {
+      "schema_version": "1.0",
+      "id": "INF-06",
+      "title": "CI workflow check",
+      "description": "Add a test that the workflow YAML in docs/ci.md parses and runs scripts/check.sh, so the spec's CI gates stop depending on a hand-copied file.",
+      "depends_on": [
+        "INF-01"
+      ],
+      "scope": {
+        "files": [
+          "tests/test_ci_workflow_doc.py",
+          "docs/ci.md"
+        ]
+      },
+      "acceptance": {
+        "commands": [
+          "python3 -m unittest tests.test_ci_workflow_doc"
+        ]
+      },
+      "risk": "low",
+      "capabilities": {
+        "network": false,
+        "secrets": []
+      },
+      "routing": {
+        "initial_tier": 0,
+        "maximum_tier": 1,
+        "reviewer_must_differ_from_author": true
+      },
+      "budget": {
+        "attempts": 2,
+        "minutes": 30,
+        "maximum_cost_usd": 1.0
+      },
+      "rollback": "Revert the commit; the change is additive.",
+      "traits": [
+        "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-INF-006"
+      ]
+    }
+  ]
+}

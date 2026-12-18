@@ -206,6 +206,14 @@
       ],
       "type": "object"
     },
+    "spec_refs": {
+      "description": "Requirement ids from the project spec that this unit implements, for example REQ-PLAN-001. Optional; the plan lint reports an id the spec does not define when it is given a spec.",
+      "items": {
+        "pattern": "^REQ-[A-Z][A-Z0-9]*-[0-9]{3}$",
+        "type": "string"
+      },
+      "type": "array"
+    },
     "title": {
       "minLength": 1,
       "type": "string"

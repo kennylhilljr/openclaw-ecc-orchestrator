@@ -36,6 +36,8 @@ _ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
 _SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
 
 RISKS = ("low", "medium", "high")
+SPEC_REF_PATTERN = r"^REQ-[A-Z][A-Z0-9]*-[0-9]{3}$"
+SPEC_REF_RE = re.compile(SPEC_REF_PATTERN)
 TIERS = (0, 1, 2)
 CAPABILITY_CLASSES = ("economical", "standard", "advanced")
 TRAITS = ("mechanical", "fixture_generation", "database", "security", "concurrency",
@@ -116,7 +118,8 @@ DOCUMENT_SPECS: dict[str, dict] = {
         "file": "work_unit.schema.json",
         "required": ["schema_version", "id", "title", "depends_on", "scope", "acceptance",
                      "risk", "capabilities", "routing", "budget", "rollback"],
-        "optional": ["traits", "description", "health", "provides", "requires", "lint_exemptions"],
+        "optional": ["traits", "description", "health", "provides", "requires", "lint_exemptions",
+                     "spec_refs"],
         "nested_required": {
             "scope": ["files"],
             "acceptance": ["commands"],
@@ -372,6 +375,10 @@ def validate_work_unit(doc: Any) -> ValidationReport:
         if name in doc and _check_str_list(doc.get(name), name, report):
             if any(not value.strip() for value in doc[name]):
                 report.error("%s entries must be non-empty" % name)
+    if "spec_refs" in doc and _check_str_list(doc.get("spec_refs"), "spec_refs", report):
+        for ref in doc["spec_refs"]:
+            if not SPEC_REF_RE.match(ref):
+                report.error("spec_refs entry must look like REQ-AREA-001: %s" % _show(ref))
     if "lint_exemptions" in doc:
         exemptions = doc.get("lint_exemptions")
         if not isinstance(exemptions, list):
@@ -993,6 +1000,11 @@ def _work_unit_schema() -> dict:
             "traits": {
                 "type": "array",
                 "items": {"type": "string", "enum": list(TRAITS)},
+            },
+            "spec_refs": {
+                "type": "array",
+                "description": "Requirement ids from the project spec that this unit implements, for example REQ-PLAN-001. Optional; the plan lint reports an id the spec does not define when it is given a spec.",
+                "items": {"type": "string", "pattern": SPEC_REF_PATTERN},
             },
             "health": {
                 "type": "object",

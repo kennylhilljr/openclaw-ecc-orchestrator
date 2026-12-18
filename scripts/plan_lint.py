@@ -2,6 +2,7 @@
 """Lint a work-unit plan against a repository's committed HEAD.
 
     python3 scripts/plan_lint.py PLAN.json [--repo PATH] [--policy FILE]
+                              [--spec SPEC.md]
 
 PLAN.json holds a list of work units or an object with a ``units`` list;
 every unit must be a valid work unit (schemas.validate_work_unit).
@@ -22,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import pathlib
+import re
 import subprocess
 import sys
 
@@ -131,6 +133,15 @@ def load_plan(path: str):
     return plan
 
 
+def load_spec_ids(path: str) -> frozenset:
+    """Requirement ids defined by ``### REQ-AREA-001 title`` headings in a spec file."""
+    try:
+        text = pathlib.Path(path).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise InputError("cannot read spec %s: %s" % (path, exc)) from None
+    return frozenset(re.findall(r"^###\s+(REQ-[A-Z][A-Z0-9]*-[0-9]{3})\b", text, re.M))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("plan", help="JSON plan: a units list or an object with a units list")
@@ -138,6 +149,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="repository whose committed HEAD supplies target paths (default: .)")
     parser.add_argument("--policy", default=None,
                         help="repository policy file (default: <repo>/.orchestration/config.yaml)")
+    parser.add_argument("--spec", default=None,
+                        help="spec file; unit spec_refs must be requirement ids it defines")
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
@@ -147,11 +160,12 @@ def main(argv: list[str] | None = None) -> int:
         root = repository_root(args.repo)
         policy = load_policy(root, args.policy)
         _, paths = committed_paths(root)
+        spec_ids = load_spec_ids(args.spec) if args.spec else None
     except InputError as exc:
         print("error: %s" % exc, file=sys.stderr)
         return 2
     try:
-        result = lint_plan(plan, target_paths=paths, policy=policy)
+        result = lint_plan(plan, target_paths=paths, policy=policy, spec_ids=spec_ids)
     except Exception as exc:  # defensive: validated units should never get here
         print("error: plan could not be linted (%s: %s)" % (type(exc).__name__, exc),
               file=sys.stderr)
