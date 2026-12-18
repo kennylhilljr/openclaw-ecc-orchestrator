@@ -84,17 +84,18 @@ Status is `certified` only when no check fails and the required checks pass (all
 
 ## CLI invocations
 
-Flags were confirmed on 2026-09-24 against Claude Code `2.1.281` and codex-cli `0.158.0-alpha.7` from each CLI's help output, and the subagent flags (`restricted`, `tools`, `disallowedTools`, `strict-mcp-config`, `settings`, `enable multi_agent_v2`) on 2026-12-17 against Claude Code `2.1.322` and `2.1.345` and codex-cli `0.169.1` and `0.178.0`; the Claude stream-json requirement for `verbose` was confirmed on 2026-09-25 (print mode exits with an error, before any model call, when it is missing). Long options are written without their leading hyphens.
+Flags were confirmed on 2026-09-24 against Claude Code `2.1.281` and codex-cli `0.158.0-alpha.7` from each CLI's help output, and the subagent flags (`restricted`, `tools`, `disallowedTools`, `strict-mcp-config`, `settings`, `enable multi_agent_v2`) and the Codex `ignore-user-config` and temporary folder flags on 2026-12-17 against Claude Code `2.1.322` and `2.1.345` and codex-cli `0.169.1` and `0.178.0`; the Claude stream-json requirement for `verbose` was confirmed on 2026-09-25 (print mode exits with an error, before any model call, when it is missing). Long options are written without their leading hyphens.
 
 | | Claude Code | Codex |
 | :- | :- | :- |
 | non interactive | `claude -p` with `output-format json` | `codex exec` with `json` (JSONL events) |
 | streaming (cancellation check) | `claude -p` with `output-format stream-json` and `verbose` | `codex exec` with `json` |
-| never block on prompts | `permission-prompts none` (anything that would prompt is denied) | `-c approval_policy="never"`, so an `approval_policy` in the owner's `config.toml` cannot turn a sandbox denial into an approval request nobody can answer |
+| never block on prompts | `permission-prompts none` (anything that would prompt is denied) | `-c approval_policy="never"`, so a sandbox denial never becomes an approval request nobody can answer |
+| owner configuration | user settings are not loaded (`setting-sources project,local` for writable runs, `restricted` for read only ones) | `ignore-user-config`: the owner's `config.toml` (hooks, MCP servers, `approval_policy`, `service_tier`, default model) is not loaded; the login still comes from `CODEX_HOME` |
 | no session files | `no-session-persistence` | `ephemeral` |
-| model | `model <alias or id>` | `-m <slug>` |
+| model | `model <alias or id>` | `-m <slug>`, always: without the user config there is no default, so a Codex command without a model is refused (`ValueError`) |
 | reasoning effort | `effort low` | `-c model_reasoning_effort="low"` |
-| writable run | `permission-mode acceptEdits` and `allowedTools "Read,Skill,Agent,Bash(git *),Bash(python3 *),Bash(uv *),Bash(node *),Bash(gitleaks *),Bash(tools/ci.sh *)"` | `sandbox workspace-write` and `add-dir <repo>/.git` (workspace-write keeps `.git` read only, so without it the agent cannot commit) |
+| writable run | `permission-mode acceptEdits` and `allowedTools "Read,Skill,Agent,Bash(git *),Bash(python3 *),Bash(uv *),Bash(node *),Bash(gitleaks *),Bash(tools/ci.sh *)"` | `sandbox workspace-write` and `add-dir <repo>/.git` (workspace-write keeps `.git` read only, so without it the agent cannot commit); `/tmp` and `$TMPDIR` excluded (`-c sandbox_workspace_write.exclude_slash_tmp=true`, `-c sandbox_workspace_write.exclude_tmpdir_env_var=true`) and the agent's `TMPDIR` set to a fresh private folder per attempt (`add-dir` and `-c shell_environment_policy.set.TMPDIR`, see below) |
 | read only run | `restricted`, `strict-mcp-config`, `tools Read,Grep,Glob,Agent` and `disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch`, prompts denied | `sandbox read-only` |
 | subagents | the `Agent` tool, in both runs, plus `settings` with a hook that refuses worktree isolation | `enable multi_agent_v2`, in both runs |
 | working directory | process cwd | `-C <dir>` plus process cwd |
@@ -102,7 +103,9 @@ Flags were confirmed on 2026-09-24 against Claude Code `2.1.281` and codex-cli `
 | model catalog | none (aliases) | `codex debug models` (JSON, `slug`, `visibility`, `description`) |
 | cost | `total_cost_usd`, `usage`, `modelUsage` in the result | token `usage` on `turn.completed`, no cost |
 
-Writable Claude runs grant no bare `Edit` or `Write` rule: such a rule lets the file tools write anywhere. `acceptEdits` alone accepts edits inside the working directories (the worktree and each `add-dir`, such as the handoff folder), and `permission-prompts none` denies the rest. This bounds the file tools only. `Bash(python3 *)`, `Bash(uv *)` and `Bash(node *)` run arbitrary code with the user's file access, so they are not a sandbox. Codex `workspace-write` still leaves `/tmp` and `$TMPDIR` writable, and Codex runs still load the owner's `config.toml` (hooks, MCP servers, default model); see issue 76.
+Writable Claude runs grant no bare `Edit` or `Write` rule: such a rule lets the file tools write anywhere. `acceptEdits` alone accepts edits inside the working directories (the worktree and each `add-dir`, such as the handoff folder), and `permission-prompts none` denies the rest. This bounds the file tools only. `Bash(python3 *)`, `Bash(uv *)` and `Bash(node *)` run arbitrary code with the user's file access, so they are not a sandbox.
+
+Writable Codex runs cannot write to `/tmp` or the shared `$TMPDIR` (issue 76). The argument list carries the placeholder `{ECC_RUNNER_TMPDIR}` for the agent's temporary folder; the supervisor (`process/supervisor.py`) replaces it with a fresh `0700` folder named `ecc-runner-*` for each process it starts and removes the folder when the process has finished. The certification exercise fills it with one of its disposable work folders. Git commits, Python `tempfile` and `uv` work there; a command that writes to `/tmp` directly is denied.
 
 `build_invocation(prompt, model=None, cwd=None, writable=False)` returns these argument lists with the prompt after an end of options marker, so a prompt starting with a dash is never parsed as a flag. `build_cancel_invocation(model, cwd)` returns the streaming form of the probe prompt used by the cancellation check, with the read only run's flags and tools. Neither adapter ever passes a bypass flag (`dangerously-skip-permissions`, `bypassPermissions`, `dangerously-bypass-approvals-and-sandbox`). Pass `effort="low"` to the adapter constructor for the cheapest reasoning setting.
 

@@ -4,7 +4,9 @@ disposable repo exercise, and process-group cancellation."""
 
 import json
 import os
+import shutil
 import sys
+import tempfile
 import time
 import unittest
 
@@ -13,6 +15,7 @@ from openclaw_ecc_orchestrator.runners.base import (CancelResult, CommandResult,
                                                     default_cancel_runner)
 from openclaw_ecc_orchestrator.runners.cli_adapters import (CANCEL_ATTEMPTS, EXERCISE_FILES, PROBE_PROMPT,
                                                             ClaudeAdapter, CodexAdapter)
+from openclaw_ecc_orchestrator.process.supervisor import RUNNER_TMPDIR_TOKEN, fill_runner_tmpdir
 from tests.test_runners_probes import (CLAUDE_JSON, CODEX_JSONL, STREAMED, FakeCommands, UnitTestRuns,
                                        claude_rules, codex_rules, ctx, ok, reasons, statuses)
 from tests._ps import ps_permitted
@@ -240,7 +243,7 @@ class CodexFlagTests(unittest.TestCase):
         sandbox."""
         for writable in (False, True):
             with self.subTest(writable=writable):
-                argv = CodexAdapter().build_invocation("x", cwd="/w/repo", writable=writable)
+                argv = CodexAdapter().build_invocation("x", "m", cwd="/w/repo", writable=writable)
                 self.assertEqual(argv[argv.index("--enable") + 1], "multi_agent_v2")
                 self.assertLess(argv.index("--enable"), argv.index("--"))
                 self.assertNotIn("--disable", argv)
@@ -253,20 +256,51 @@ class CodexFlagTests(unittest.TestCase):
     def test_writable_run_can_commit_in_its_repo_only(self):
         from unittest import mock
         with mock.patch.dict(os.environ, {"UV_CACHE_DIR": "/nonexistent/uv-cache"}):
-            argv = CodexAdapter().build_invocation("x", cwd="/w/repo", writable=True)
+            argv = CodexAdapter().build_invocation("x", "m", cwd="/w/repo", writable=True)
         self.assertEqual(argv[argv.index("--sandbox") + 1], "workspace-write")
-        self.assertEqual(argv.count("--add-dir"), 1)
-        self.assertEqual(argv[argv.index("--add-dir") + 1], os.path.join("/w/repo", ".git"))
-        self.assertNotIn("--add-dir", CodexAdapter().build_invocation("x", writable=True))
+        grants = [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"]
+        self.assertEqual(grants, [os.path.join("/w/repo", ".git"), RUNNER_TMPDIR_TOKEN])
+        no_cwd = CodexAdapter().build_invocation("x", "m", writable=True)
+        self.assertEqual([no_cwd[i + 1] for i, a in enumerate(no_cwd) if a == "--add-dir"], [RUNNER_TMPDIR_TOKEN])
+
+    def test_writable_run_gets_a_private_tmpdir_instead_of_tmp(self):
+        """Issue #76: workspace-write left /tmp and $TMPDIR writable, shared with every other process. Writable
+        runs exclude both and point the agent's TMPDIR at a per-attempt folder the supervisor fills in."""
+        argv = CodexAdapter().build_invocation("x", "m", cwd="/w/repo", writable=True)
+        overrides = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
+        self.assertIn("sandbox_workspace_write.exclude_slash_tmp=true", overrides)
+        self.assertIn("sandbox_workspace_write.exclude_tmpdir_env_var=true", overrides)
+        self.assertIn('shell_environment_policy.set.TMPDIR="%s"' % RUNNER_TMPDIR_TOKEN, overrides)
+        self.assertIn(RUNNER_TMPDIR_TOKEN, [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"])
+        filled = fill_runner_tmpdir(argv, '/t/we"ird')
+        self.assertNotIn(RUNNER_TMPDIR_TOKEN, " ".join(filled))
+        self.assertIn('shell_environment_policy.set.TMPDIR="/t/we\\"ird"', filled)
+        self.assertIn('/t/we"ird', filled)
+        read_only = CodexAdapter().build_invocation("x", "m", cwd="/w/repo")
+        self.assertNotIn(RUNNER_TMPDIR_TOKEN, " ".join(read_only))
+
+    def test_owner_config_is_ignored_and_the_model_is_explicit(self):
+        """Issue #76: runs loaded the owner's config.toml (hooks, MCP servers, service_tier, default model).
+        Every run ignores it and names its model; without a model there is no command at all."""
+        for writable in (False, True):
+            with self.subTest(writable=writable):
+                argv = CodexAdapter().build_invocation("x", "m-luna", cwd="/w/repo", writable=writable)
+                self.assertIn("--ignore-user-config", argv)
+                self.assertLess(argv.index("--ignore-user-config"), argv.index("--"))
+                self.assertEqual(argv[argv.index("-m") + 1], "m-luna")
+                for model in (None, ""):
+                    with self.assertRaises(ValueError):
+                        CodexAdapter().build_invocation("x", model, cwd="/w/repo", writable=writable)
+        self.assertIn("--ignore-user-config", CodexAdapter().build_cancel_invocation("m", cwd="/w"))
 
     def test_writable_run_shares_the_uv_cache(self):
         """Live finding (rmcp-m0f): the sandbox could not use uv's cache, so acceptance commands could not run."""
         import tempfile
         from unittest import mock
         with tempfile.TemporaryDirectory() as cache, mock.patch.dict(os.environ, {"UV_CACHE_DIR": cache}):
-            argv = CodexAdapter().build_invocation("x", cwd="/w/repo", writable=True)
+            argv = CodexAdapter().build_invocation("x", "m", cwd="/w/repo", writable=True)
             self.assertIn(cache, [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"])
-            self.assertNotIn(cache, CodexAdapter().build_invocation("x", cwd="/w/repo"))
+            self.assertNotIn(cache, CodexAdapter().build_invocation("x", "m", cwd="/w/repo"))
         self.assertIn("UV_CACHE_DIR", CodexAdapter().env_allow())
 
     def test_sandboxed_commands_run_uv_offline(self):
@@ -275,7 +309,7 @@ class CodexFlagTests(unittest.TestCase):
         builds from the shared cache."""
         for writable in (False, True):
             with self.subTest(writable=writable):
-                argv = CodexAdapter(effort="low").build_invocation("x", cwd="/w/repo", writable=writable)
+                argv = CodexAdapter(effort="low").build_invocation("x", "m", cwd="/w/repo", writable=writable)
                 overrides = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
                 self.assertIn('shell_environment_policy.set.UV_OFFLINE="1"', overrides)
                 self.assertEqual(overrides[0], 'model_reasoning_effort="low"')
@@ -286,7 +320,7 @@ class CodexFlagTests(unittest.TestCase):
         became an approval request nobody could answer. Every exec run pins "never"."""
         for writable in (False, True):
             with self.subTest(writable=writable):
-                argv = CodexAdapter().build_invocation("x", cwd="/w/repo", writable=writable)
+                argv = CodexAdapter().build_invocation("x", "m", cwd="/w/repo", writable=writable)
                 overrides = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
                 self.assertIn('approval_policy="never"', overrides)
                 self.assertLess(argv.index('approval_policy="never"'), argv.index("--"))
@@ -303,7 +337,7 @@ class CodexFlagTests(unittest.TestCase):
                          ["-C", repo, "worktree", "add", "-q", "-b", "w", wt]):
                 subprocess.run(["git"] + args, check=True, env=env)
             self.assertTrue(os.path.isfile(os.path.join(wt, ".git")))
-            argv = CodexAdapter().build_invocation("x", cwd=wt, writable=True)
+            argv = CodexAdapter().build_invocation("x", "m", cwd=wt, writable=True)
             granted = argv[argv.index("--add-dir") + 1]
             self.assertEqual(os.path.realpath(granted), os.path.realpath(os.path.join(repo, ".git")))
 
@@ -346,6 +380,40 @@ class RepoExerciseTests(unittest.TestCase):
         self.assertEqual(len(agent), 1)
         self.assertEqual(len(tests), 2)
         self.assertTrue(tests[0] < agent[0] < tests[1])
+
+    def test_codex_exercise_fills_its_tmpdir_and_removes_it(self):
+        """Issue #76: the probe fills the per-attempt TMPDIR itself (no supervisor) with a disposable folder."""
+        made, removed = [], []
+        commands = FakeCommands(codex_rules())
+        c = ctx(commands, model="m")
+
+        def make_workdir():
+            path = tempfile.mkdtemp()
+            made.append(path)
+            return path
+
+        def cleanup_workdir(path):
+            removed.append(path)
+            shutil.rmtree(path, ignore_errors=True)
+
+        c.make_workdir, c.cleanup_workdir = make_workdir, cleanup_workdir
+        record = probes.probe_runner("codex", c)
+        self.assertEqual(statuses(record)["repo_exercise"], "pass", record)
+        agent = [a for a in commands.calls if a[:2] == ["codex", "exec"] and "--sandbox" in a
+                 and a[a.index("--sandbox") + 1] == "workspace-write"]
+        self.assertEqual(len(agent), 1)
+        self.assertNotIn(RUNNER_TMPDIR_TOKEN, " ".join(agent[0]))
+        argv = agent[0]
+        setting = [a for a in argv if a.startswith("shell_environment_policy.set.TMPDIR=")]
+        tmpdir = json.loads(setting[0].split("=", 1)[1])
+        self.assertIn(tmpdir, [argv[i + 1] for i, a in enumerate(argv) if a == "--add-dir"])
+        self.assertIn(tmpdir, [os.path.realpath(p) for p in made])
+        self.assertEqual(sorted(made), sorted(removed))
+
+    def test_codex_without_a_model_fails_its_steps(self):
+        record = probes.probe_runner("codex", ctx(FakeCommands(codex_rules()), model=None))
+        self.assertNotEqual(record["status"], "certified")
+        self.assertEqual(statuses(record)["live_inference"], "fail")
 
     def test_agent_claims_success_but_did_not_commit(self):
         record = self.run_claude(**{"rev-list --count HEAD": ok("1\n")})

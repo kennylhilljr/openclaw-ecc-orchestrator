@@ -18,15 +18,20 @@
   EVFILT_PROC/NOTE_EXIT (darwin, BSD), else ``Popen.poll()``; a failing
   monitor thread kills the group and records an error, so ``wait()`` always
   returns
+- an argv carrying ``RUNNER_TMPDIR_TOKEN`` gets a fresh private folder in its
+  place (one per process), removed once the process has finished
 """
 
 import datetime
+import json
 import os
 import queue
 from dataclasses import replace as dataclasses_replace
 import select
+import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -39,6 +44,25 @@ from .redact import Redactor, StreamRedactor, looks_secret_name, redact_argv
 DEFAULT_ENV_ALLOW = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR")
 MAX_LINE = 65536
 READ_CHUNK = 65536
+# Placeholder for a per-attempt temporary folder. Codex writable runs exclude
+# /tmp and $TMPDIR from their sandbox and point the agent's TMPDIR here, so an
+# attempt cannot write where other processes keep their temporary files
+# (issue #76).
+RUNNER_TMPDIR_TOKEN = "{ECC_RUNNER_TMPDIR}"
+
+
+def fill_runner_tmpdir(argv, folder):
+    """``argv`` with ``RUNNER_TMPDIR_TOKEN`` replaced by ``folder``. A token
+    inside a double-quoted TOML string (a Codex ``-c`` value) becomes the folder
+    as an escaped string, so any path stays one valid value."""
+    quoted = '"%s"' % RUNNER_TMPDIR_TOKEN
+    return [str(a).replace(quoted, json.dumps(folder)).replace(RUNNER_TMPDIR_TOKEN, folder) for a in argv]
+
+
+def make_runner_tmpdir(base=None):
+    """A fresh private (0700) folder for one runner process, as a real path:
+    the Codex sandbox compares resolved paths (macOS /var is /private/var)."""
+    return os.path.realpath(tempfile.mkdtemp(prefix="ecc-runner-", dir=base))
 
 
 def pid_gone(pid):
@@ -186,6 +210,7 @@ class ProcessHandle:
         self._health_thread = None
         self._health_errors = 0
         self._hung = None
+        self.tmpdir = None  # the RUNNER_TMPDIR_TOKEN folder, removed in _finish
 
     # == lifecycle ==
     def _start(self):
@@ -486,6 +511,8 @@ class ProcessHandle:
     def _finish(self, exit_code, sig, error=None, timed_out=False, cancelled=False, escalated=False, counts=None):
         if self._done.is_set():
             return
+        if self.tmpdir:
+            shutil.rmtree(self.tmpdir, ignore_errors=True)
         ended = self.clock()
         hung = self._hung is not None and cancelled
         result = {
@@ -556,6 +583,8 @@ class Supervisor:
         ``timeout`` is an optional hard wall clock ceiling, off by default.
         ``parse_stdout(raw) -> dict`` reads the unredacted stdout once the
         process ends; the result's ``parsed`` holds its redacted string values.
+        ``RUNNER_TMPDIR_TOKEN`` in ``argv`` becomes a fresh folder for this
+        process (``handle.tmpdir``), removed when it finishes.
         """
         if isinstance(argv, (str, bytes)) or not isinstance(argv, (list, tuple)) or not argv:
             raise TypeError("argv must be a non-empty list of strings (no shell strings)")
@@ -572,9 +601,14 @@ class Supervisor:
                 redactor.add_secret(value)
         for value in (extra_env or {}).values():
             redactor.add_secret(str(value))
+        tmpdir = None
+        if any(RUNNER_TMPDIR_TOKEN in a for a in argv):
+            tmpdir = make_runner_tmpdir()
+            argv = fill_runner_tmpdir(argv, tmpdir)
         handle = ProcessHandle(argv, cwd, env, redactor, on_line, log_path, status_path, timeout,
                                self.grace if grace is None else float(grace), self.clock, on_start, health=health,
                                parse_stdout=parse_stdout)
+        handle.tmpdir = tmpdir
         return handle._start()
 
     def run(self, argv, cwd, **kwargs):

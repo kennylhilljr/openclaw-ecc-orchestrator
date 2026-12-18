@@ -6,7 +6,7 @@ import threading
 import time
 import unittest
 
-from openclaw_ecc_orchestrator.process.supervisor import Supervisor, pid_gone
+from openclaw_ecc_orchestrator.process.supervisor import RUNNER_TMPDIR_TOKEN, Supervisor, pid_gone
 
 PY = sys.executable
 
@@ -32,6 +32,28 @@ class SupervisorTests(unittest.TestCase):
 
     def tearDown(self):
         self._tmp.cleanup()
+
+    def test_runner_tmpdir_token_gets_a_private_folder_removed_afterwards(self):
+        """Issue #76: a Codex writable run gets its own TMPDIR folder per attempt instead of the shared one."""
+        code = ("import os, sys; d = sys.argv[1]; open(os.path.join(d, 'f'), 'w').write('x'); "
+                "print(d, oct(os.stat(d).st_mode & 0o777), os.path.isfile(os.path.join(d, 'f')))")
+        lines = []
+        res = self.sup.run([PY, "-c", code, RUNNER_TMPDIR_TOKEN], cwd=self.tmp, on_line=lambda s, l: lines.append(l))
+        self.assertEqual(res["exit_code"], 0, res)
+        folder, mode, wrote = lines[-1].split()
+        self.assertNotIn(RUNNER_TMPDIR_TOKEN, folder)
+        self.assertEqual((mode, wrote), ("0o700", "True"))
+        self.assertTrue(os.path.basename(folder).startswith("ecc-runner-"))
+        self.assertEqual(folder, os.path.realpath(folder))
+        self.assertFalse(os.path.exists(folder), "the folder outlived its process")
+        second = []
+        self.sup.run([PY, "-c", code, RUNNER_TMPDIR_TOKEN], cwd=self.tmp, on_line=lambda s, l: second.append(l))
+        self.assertNotEqual(second[-1].split()[0], folder)
+
+    def test_no_tmpdir_without_the_token(self):
+        handle = self.sup.start([PY, "-c", "pass"], cwd=self.tmp)
+        handle.wait()
+        self.assertIsNone(handle.tmpdir)
 
     def test_minimal_allowlisted_env(self):
         code = "import os, json; print(json.dumps(sorted(os.environ)))"

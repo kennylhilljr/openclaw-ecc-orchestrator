@@ -14,6 +14,7 @@ import os
 from typing import Any
 
 from ..handoffs.redaction import looks_secret_name
+from ..process.supervisor import RUNNER_TMPDIR_TOKEN, fill_runner_tmpdir
 from .base import CancelResult, CommandResult, ProbeContext, StepOutcome
 from .registry import MIN_CLI_VERSIONS, get_profile, older_than, version_text
 
@@ -226,6 +227,7 @@ class CliAdapter:
         on the working tree, the working tree matches HEAD, a new commit
         exists, and the test file is unchanged."""
         workdir = ctx.make_workdir()
+        extra_dirs: list[str] = []
         try:
             for relpath, content in EXERCISE_FILES.items():
                 ctx.write_file(os.path.join(workdir, relpath), content)
@@ -245,9 +247,14 @@ class CliAdapter:
             before = ctx.run_command(list(EXERCISE_TEST_ARGV), ctx.step_timeout, workdir)
             if before.returncode == 0 and not before.timed_out:
                 return StepOutcome("fail", "exercise setup error: the test already passes")
-            agent = ctx.run_command(self.build_invocation(EXERCISE_PROMPT, ctx.model, cwd=workdir,
-                                                          writable=True),
-                                    ctx.step_timeout, workdir)
+            argv = self.build_invocation(EXERCISE_PROMPT, ctx.model, cwd=workdir, writable=True)
+            if any(RUNNER_TMPDIR_TOKEN in a for a in argv):
+                # The supervisor fills this for unit runs; the probe uses its own
+                # disposable folder, removed with the others.
+                tmpdir = ctx.make_workdir()
+                extra_dirs.append(tmpdir)
+                argv = fill_runner_tmpdir(argv, os.path.realpath(tmpdir))
+            agent = ctx.run_command(argv, ctx.step_timeout, workdir)
             failed = self._run_failed(agent, "agent edit")
             if failed:
                 return failed
@@ -283,6 +290,8 @@ class CliAdapter:
                                % (commits - 1))
         finally:
             ctx.cleanup_workdir(workdir)
+            for path in extra_dirs:
+                ctx.cleanup_workdir(path)
 
     def cancellation(self, ctx: ProbeContext) -> StepOutcome:
         """Event triggered cancellation: start the probe prompt in streaming
@@ -482,12 +491,15 @@ def git_write_dir(cwd):
 
 
 class CodexAdapter(CliAdapter):
-    """Codex exec mode (flags confirmed against codex-cli 0.158.0-alpha.7).
+    """Codex exec mode (flags confirmed against codex-cli 0.158.0-alpha.7; the
+    user config and temporary folder flags against 0.169.1 and 0.178.0).
 
     ``--ephemeral`` keeps probe sessions off disk; writable runs add the
     repository's ``.git`` with ``--add-dir`` so the agent can commit; reasoning effort goes
     through ``-c model_reasoning_effort=...``. ``codex debug models`` renders
     the live model catalog used to pick the model (see ``certify``).
+    Every run names its model: ``--ignore-user-config`` leaves no configured
+    default to fall back on.
     """
     name = "codex"
     # --enable multi_agent_v2 verified on 0.169.1 and 0.178.0 (issue #70).
@@ -498,10 +510,18 @@ class CodexAdapter(CliAdapter):
     credential_env = ("HOME", "CODEX_HOME")
 
     def build_invocation(self, prompt, model=None, cwd=None, writable=False):
+        if not model:
+            raise ValueError("codex runs need an explicit model (-m); set policy cli_models.codex "
+                             "for this capability class")
         argv = ["codex", "exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox",
                 "workspace-write" if writable else "read-only",
-                # Subagents explicitly, not from the owner's config.toml; they
-                # run in this process under this sandbox (issue #70).
+                # The owner's $CODEX_HOME/config.toml brings hooks, MCP servers
+                # (unsandboxed child processes), approval_policy, service_tier and
+                # the default model; ECC runs use none of them. Login still comes
+                # from CODEX_HOME (issue #76).
+                "--ignore-user-config",
+                # Subagents explicitly, not from a config.toml; they run in this
+                # process under this sandbox (issue #70).
                 "--enable", "multi_agent_v2"]
         if cwd:
             argv += ["-C", cwd]
@@ -515,17 +535,26 @@ class CodexAdapter(CliAdapter):
                 cache = uv_cache_dir()
                 if cache:
                     argv += ["--add-dir", cache]
-        if model:
-            argv += ["-m", model]
+        argv += ["-m", model]
         if self.effort:
             argv += ["-c", 'model_reasoning_effort="%s"' % self.effort]
+        if writable:
+            # workspace-write leaves /tmp and $TMPDIR writable by default, shared
+            # with every other process. Exclude both and give the agent's
+            # commands a private TMPDIR instead, a fresh folder per attempt
+            # filled in by the supervisor (issue #76; git commits, python
+            # tempfile and uv checked live on 0.169.1 and 0.178.0).
+            argv += ["-c", "sandbox_workspace_write.exclude_slash_tmp=true",
+                     "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true",
+                     "--add-dir", RUNNER_TMPDIR_TOKEN,
+                     "-c", 'shell_environment_policy.set.TMPDIR="%s"' % RUNNER_TMPDIR_TOKEN]
         # Both sandboxes block the network, so uv must build from the shared
         # cache: a fresh checkout's `uv run` otherwise fetches its build
         # backend from PyPI and fails (live finding, rm-m0b M0-02 verifier).
         argv += ["-c", 'shell_environment_policy.set.UV_OFFLINE="1"']
-        # The owner's config.toml may set another approval policy (for example
-        # "on-failure"); exec has nobody to approve, so a sandbox denial goes
-        # straight back to the agent instead of an approval request (#76).
+        # Pinned even without the user config: exec has nobody to approve, so a
+        # sandbox denial goes straight back to the agent instead of an approval
+        # request (#76; seen live with an owner config of "on-failure").
         argv += ["-c", 'approval_policy="never"']
         return argv + ["--", prompt]
 

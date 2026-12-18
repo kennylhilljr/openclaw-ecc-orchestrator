@@ -52,6 +52,13 @@ def preflight_runner(*, repo, target_branch, worktree_root, logs_dir, runner, ad
     os.makedirs(os.path.dirname(path), exist_ok=True)
     checks = []
     result = {"runner": runner, "model": model, "branch": branch, "log_path": log_path}
+    if argv_override is None:
+        try:  # a runner that cannot be launched as configured (Codex without a model, #76)
+            adapter.build_invocation("", model=model, cwd=path, writable=True)
+        except ValueError as exc:
+            result["checks"] = [check("runner_command_available", False, str(exc))]
+            result["ok"] = False
+            return result
     base = git_out(["rev-parse", f"refs/heads/{target_branch}"], repo)
     run_git(["worktree", "add", "-q", "-b", branch, path, base], repo)
     try:

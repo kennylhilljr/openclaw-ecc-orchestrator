@@ -590,7 +590,12 @@ class Conductor:
             adapter = get_adapter(runner)
             model = (((run.get("policy") or self.policy or {}).get("cli_models") or {}).get(runner) or {}).get(
                 cfg.get("class", "standard"))
-            argv = adapter.build_invocation(prompt, model=model, cwd=path, writable=True)
+            try:
+                argv = adapter.build_invocation(prompt, model=model, cwd=path, writable=True)
+            except ValueError as exc:  # Codex without a model for this class (#76)
+                record["status"] = f"skipped: {exc}"
+                self.manager.annotate_unit(run_id, self.id, unit_id, "skills_pass", record)
+                return record
             env_allow = tuple(adapter.env_allow())
         log_path = os.path.join(self.log_root, run_id, f"{unit_id}-skills-attempt{unit.get('attempts')}.log")
         os.makedirs(os.path.dirname(log_path), exist_ok=True)
