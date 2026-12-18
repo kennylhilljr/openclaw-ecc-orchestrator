@@ -83,7 +83,7 @@ The first command says whether the installed plist differs from the rendered one
 
 ## 8. Decisions that are yours
 
-- ECC-04, making the 600 second post-edit hook asynchronous, was skipped on purpose. Say so if you want it.
+- ECC-04 is committed locally in ecc-customization (`c426ccf`) and not pushed. It sets `async: true` on the post-edit hook. The hooks docs say an async hook's `additionalContext` reaches Claude on the next turn, and the hook sends its failures that way, but nobody has watched it happen. Check once: in that checkout, have a session save a Python file with a syntax error under `lib/` and see whether the failure report arrives. If it does not, run `git revert c426ccf`. It goes up with the next `push --apply`.
 - The issue-worker-bots test suite was not run by me. The agent reported 612 tests with 3 sandbox limited failures. Run it before merging: `cd ~/Documents/GitHub/issue-worker-bots/.claude/worktrees/sdd-implementation && python3 -m unittest discover -s tests`.
 - The planned requirements in `docs/sdd/SPEC.md` still say planned. After the sibling pull requests merge, update their status.
 
