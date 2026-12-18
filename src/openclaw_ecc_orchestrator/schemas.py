@@ -64,6 +64,9 @@ RETIRED_PROVIDERS = ("windsurf", "pi", "openai-api", "openai_api", "openai-api-c
 # policy that still lists one loads with a warning and the name is ignored, so
 # an old config keeps working while routing and certification refuse it.
 WITHDRAWN_PROVIDERS = ("kimi",)
+# Provider names a policy document may carry: active ones plus withdrawn ones,
+# which load with a warning and are ignored.
+POLICY_PROVIDER_NAMES = KNOWN_PROVIDERS + WITHDRAWN_PROVIDERS
 
 
 def withdrawn_warning(label: str, name: object) -> str:
@@ -157,7 +160,7 @@ DOCUMENT_SPECS: dict[str, dict] = {
                      "catalog_max_age_seconds", "health", "review_independence", "generated_file_couplings"],
         "nested_required": {"budget": ["max_cost_usd_per_unit", "max_cost_usd_total",
                                        "max_minutes_per_unit"]},
-        "enums": {"allowed_providers[]": list(KNOWN_PROVIDERS)},
+        "enums": {"allowed_providers[]": list(POLICY_PROVIDER_NAMES)},
     },
     "routing_decision": {
         "file": "routing_decision.schema.json",
@@ -563,7 +566,7 @@ def validate_repository_policy(doc: Any) -> ValidationReport:
             else:
                 allowed.append(norm)
         if not allowed and not report.errors:
-            report.error("allowed_providers names no active provider")
+            report.warnings.append("allowed_providers names no active provider; nothing can be routed")
 
     if "review_independence" in doc and doc["review_independence"] not in ("provider", "persona"):
         report.error("review_independence must be provider or persona")
@@ -1155,12 +1158,12 @@ def _repository_policy_schema() -> dict:
             "allowed_providers": {
                 "type": "array",
                 "minItems": 1,
-                "items": {"type": "string", "enum": list(KNOWN_PROVIDERS)},
+                "items": {"type": "string", "enum": list(POLICY_PROVIDER_NAMES)},
             },
             "author_providers": {
                 "type": "array",
                 "minItems": 1,
-                "items": {"type": "string", "enum": list(KNOWN_PROVIDERS)},
+                "items": {"type": "string", "enum": list(POLICY_PROVIDER_NAMES)},
                 "description": "Providers that may author units (default: every allowed provider whose runner can author). Lets API providers review without authoring while dispatch launches coding CLIs only.",
             },
             "review_independence": {
@@ -1181,7 +1184,7 @@ def _repository_policy_schema() -> dict:
             },
             "model_preferences": {
                 "type": "object",
-                "propertyNames": {"enum": list(KNOWN_PROVIDERS)},
+                "propertyNames": {"enum": list(POLICY_PROVIDER_NAMES)},
                 "additionalProperties": {
                     "type": "object",
                     "propertyNames": {"enum": list(CAPABILITY_CLASSES)},
@@ -1191,7 +1194,7 @@ def _repository_policy_schema() -> dict:
             },
             "cli_models": {
                 "type": "object",
-                "propertyNames": {"enum": list(KNOWN_PROVIDERS)},
+                "propertyNames": {"enum": list(POLICY_PROVIDER_NAMES)},
                 "additionalProperties": {
                     "type": "object",
                     "propertyNames": {"enum": list(CAPABILITY_CLASSES)},
@@ -1201,7 +1204,7 @@ def _repository_policy_schema() -> dict:
             "retired_model_ids": {"type": "array", "items": {"type": "string"}},
             "runner_costs": {
                 "type": "object",
-                "propertyNames": {"enum": list(KNOWN_PROVIDERS)},
+                "propertyNames": {"enum": list(POLICY_PROVIDER_NAMES)},
                 "additionalProperties": {
                     "type": "object",
                     "propertyNames": {"enum": list(CAPABILITY_CLASSES)},
@@ -1270,7 +1273,7 @@ def _repository_policy_schema() -> dict:
                 "description": "Path-pattern pairs which must be owned by the same work unit.",
             },
         },
-        "description": "Retired providers (windsurf, pi, openai-api) are rejected. Kimi is retired too; the runtime loads an older policy that still names it with a warning and ignores the name. openrouter in allowed_providers requires the openrouter block.",
+        "description": "Retired providers (windsurf, pi, openai-api) are rejected. Kimi is retired too but still accepted here: the runtime loads an older policy that names it with a warning and ignores the name. openrouter in allowed_providers requires the openrouter block.",
     }
 
 

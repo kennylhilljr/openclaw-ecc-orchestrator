@@ -32,9 +32,11 @@ class TeamPanelTests(unittest.TestCase):
         self.assertEqual(TC.panel_for(cfg, "pr_reviewer", "standard"), ["gemini"])
         self.assertNotIn("kimi", cfg["max_pack_tokens"])
 
-    def test_a_panel_of_only_retired_providers_is_an_error(self):
-        with self.assertRaisesRegex(TC.TeamConfigError, "only retired providers"):
-            TC.load({"roles": {"architect": {"panel": ["kimi"]}}})
+    def test_a_panel_of_only_retired_providers_falls_back_to_the_default(self):
+        cfg = TC.load({"roles": {"architect": {"panel": ["kimi"]},
+                                 "pr_reviewer": {"panels": {"advanced": ["kimi"]}}}})
+        self.assertEqual(TC.panel_for(cfg, "architect", "advanced"), ["codex", "gemini", "claude"])
+        self.assertEqual(TC.panel_for(cfg, "pr_reviewer", "advanced"), ["codex", "claude"])
 
 
 class LauncherTests(unittest.TestCase):

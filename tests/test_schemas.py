@@ -302,10 +302,18 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(len(report.warnings), 4, report.warnings)
         self.assertTrue(all("retired" in w and "kimi" in w for w in report.warnings))
 
-    def test_policy_naming_only_retired_kimi_is_rejected(self):
-        report = schemas.validate_repository_policy(policy(allowed_providers=["kimi"]))
-        self.assertFalse(report.ok)
-        self.assertIn("allowed_providers names no active provider", report.errors)
+    def test_policy_naming_only_retired_kimi_loads_but_routes_nothing(self):
+        from openclaw_ecc_orchestrator.routing.selection import select_runner
+        doc = policy(allowed_providers=["kimi"])
+        report = schemas.validate_repository_policy(doc)
+        self.assertTrue(report.ok, report.errors)
+        self.assertTrue(any("no active provider" in w for w in report.warnings), report.warnings)
+        self.assertFalse(select_runner(1, ["codex", "kimi"], None, doc).ok)
+
+    def test_json_schema_accepts_kimi_like_the_runtime(self):
+        props = schemas.json_schemas()["repository_policy.schema.json"]["properties"]
+        self.assertIn("kimi", props["allowed_providers"]["items"]["enum"])
+        self.assertIn("kimi", props["model_preferences"]["propertyNames"]["enum"])
 
     def test_unknown_provider_rejected(self):
         self.assertFalse(schemas.validate_repository_policy(

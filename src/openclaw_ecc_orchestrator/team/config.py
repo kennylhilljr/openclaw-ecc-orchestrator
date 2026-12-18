@@ -86,14 +86,22 @@ def load(doc):
             if not isinstance(panel, list) or not panel or not all(isinstance(p, str) for p in panel):
                 raise TeamConfigError(f"role {role}: panel {name} must be a non-empty list of providers")
             # A team.json written before a provider retired (Kimi) may still
-            # name it; the retired name is dropped so it is never chosen.
+            # name it; the retired name is dropped so it is never chosen, and
+            # a panel left empty falls back to the role's default panel.
             active = [p for p in panel if not is_retired(p)]
             if not active:
-                raise TeamConfigError(f"role {role}: panel {name} names only retired providers")
+                active = list(_default_panel(role, name))
             panel[:] = active
     for provider in [p for p in cfg["max_pack_tokens"] if is_retired(p)]:
         del cfg["max_pack_tokens"][provider]
     return cfg
+
+
+def _default_panel(role, name):
+    spec = DEFAULTS["roles"][role]
+    if spec.get("panels"):
+        return spec["panels"].get(name) or spec["panels"]["advanced"]
+    return spec["panel"]
 
 
 def panel_for(cfg, role, capability_class):
