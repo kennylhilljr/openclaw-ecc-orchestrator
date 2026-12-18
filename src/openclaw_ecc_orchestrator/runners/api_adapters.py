@@ -138,9 +138,9 @@ class ApiAdapter:
                 parsed.get("finish_reason") in ("length", "MAX_TOKENS"):
             # Cut off by the output allowance, which the token budget caps:
             # a budget limit, not evidence about review ability.
-            return StepOutcome("skip", "budget_limit: output allowance of %d tokens exhausted "
-                               "before the verdict (finish_reason length)" % REVIEW_MAX_TOKENS,
-                               outcome.detail)
+            return with_usage(StepOutcome(
+                "skip", "budget_limit: output allowance of %d tokens exhausted before the "
+                "verdict (finish_reason length)" % REVIEW_MAX_TOKENS, outcome.detail), parsed)
         return with_usage(outcome, parsed)
 
     def cancellation(self, ctx: ProbeContext) -> StepOutcome:
