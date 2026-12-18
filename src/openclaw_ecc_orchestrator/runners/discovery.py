@@ -33,6 +33,8 @@ from ..schemas import CAPABILITY_CLASSES, KNOWN_PROVIDERS, SCHEMA_VERSION, is_re
 class HttpResponse(NamedTuple):
     status: int
     body: str
+    # Response headers when the caller needs them (Retry-After on HTTP 429).
+    headers: Mapping[str, str] | None = None
 
 
 HttpGetter = Callable[[str, Mapping[str, str], float], HttpResponse]

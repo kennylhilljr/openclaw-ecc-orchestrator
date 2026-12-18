@@ -2,14 +2,18 @@
 
 Check list (``schemas.CERTIFICATION_CHECKS``): installed, authentication,
 live_inference, repo_exercise, cancellation_timeout, log_inspection,
-metadata_capture. Every executed step runs under a hard timeout
+metadata_capture, plus the optional ``review`` check
+(``schemas.OPTIONAL_CERTIFICATION_CHECKS``, ``review_probe``): a diff with one
+planted defect whose JSON verdict must name it. Every executed step runs under a hard timeout
 (``ctx.step_timeout``); a step that does not return in time is a failed
 check with reason ``"timeout"`` and the probe moves on. Every byte of runner
 output is recorded, scanned for secrets (log_inspection) and redacted before
 anything is stored in the record.
 
 Status: ``certified`` only when no check fails and the required checks pass
-(API runners may skip repo_exercise, cancellation_timeout and installed).
+(API runners may skip repo_exercise, cancellation_timeout and installed;
+review may skip when the probe does not fit the provider's token budget). A
+failed review fails the record like any other failed check.
 Missing credentials or policy yield ``not_configured`` (excluded, not an
 error). Retired runners raise ``RetiredRunnerError`` before any probing.
 """
@@ -23,7 +27,7 @@ import time
 from typing import Callable
 
 from ..handoffs.redaction import contains_secret, inspection_findings, redact_text
-from ..schemas import CERTIFICATION_CHECKS, SCHEMA_VERSION
+from ..schemas import ALL_CERTIFICATION_CHECKS, SCHEMA_VERSION
 from .api_adapters import GeminiAdapter, GroqAdapter, KimiAdapter, OpenRouterAdapter
 from .base import (CancelResult, CommandResult, ProbeContext, StepOutcome,
                    default_cancel_runner, default_command_runner, default_http_post,
@@ -50,6 +54,7 @@ _STEP_ORDER = (
     ("live_inference", "live_inference", ("installed", "authentication")),
     ("repo_exercise", "repo_exercise", ("installed", "authentication")),
     ("cancellation_timeout", "cancellation", ("installed", "authentication")),
+    ("review", "review", ("installed", "authentication")),
 )
 _ALWAYS_REQUIRED = ("authentication", "live_inference", "log_inspection", "metadata_capture")
 _CODING_REQUIRED = ("installed", "repo_exercise", "cancellation_timeout")
@@ -144,7 +149,7 @@ def probe(adapter, ctx: ProbeContext) -> dict:
     configured, why = adapter.configured(ctx)
 
     if not configured:
-        for name in CERTIFICATION_CHECKS:
+        for name in ALL_CERTIFICATION_CHECKS:
             checks.append({"name": name, "status": "skip", "reason": clean(why),
                            "duration_seconds": 0.0})
         status = "not_configured"

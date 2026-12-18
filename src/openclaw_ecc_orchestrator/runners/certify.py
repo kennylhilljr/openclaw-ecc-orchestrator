@@ -3,9 +3,10 @@
     python3 -m openclaw_ecc_orchestrator.runners.certify \\
         --runners claude,codex,gemini,groq,openrouter,kimi --out DIR [--dry-run]
 
-Runs the seven certification checks (``probes.probe``) for each runner, one
-runner at a time, and writes ``DIR/<runner>.json``, a redacted
-``DIR/<runner>.transcript.log`` and ``DIR/summary.json``.
+Runs the certification checks (``probes.probe``: the seven required checks
+plus the planted-defect ``review`` check) for each runner, one runner at a
+time, and writes ``DIR/<runner>.json``, a redacted ``DIR/<runner>.transcript.log``
+and ``DIR/summary.json``.
 
 * Coding CLIs run with the minimal environment allowlist, every command under
   a hard wall clock bound (``--step-timeout``, at most 180 seconds), and the

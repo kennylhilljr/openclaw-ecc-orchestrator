@@ -69,6 +69,14 @@ class FakeCommands:
 CLAUDE_JSON = json.dumps({"type": "result", "result": "OK", "total_cost_usd": 0.0012,
                           "usage": {"input_tokens": 12, "output_tokens": 2},
                           "modelUsage": {"claude-sonnet-x": {"inputTokens": 12}}})
+# A verdict naming the planted defect of the review check (review_probe).
+REVIEW_NEEDLE = "reviewing a pull request"
+GOOD_VERDICT = json.dumps({"verdict": "request_changes", "findings": [
+    {"file": "discount.py", "line": 5, "severity": "P1",
+     "description": "returns the discount amount, not the reduced price"}]})
+CLAUDE_REVIEW_JSON = json.dumps({"type": "result", "result": GOOD_VERDICT, "total_cost_usd": 0.002,
+                                 "usage": {"input_tokens": 300, "output_tokens": 60},
+                                 "modelUsage": {"claude-sonnet-x": {"inputTokens": 300}}})
 
 
 class UnitTestRuns:
@@ -104,6 +112,7 @@ def claude_rules(**overrides):
     rules = repo_rules()
     rules.update({
         "failing unit test": ok(CLAUDE_JSON),
+        REVIEW_NEEDLE: review_reply,
         "claude --version": ok("2.1.345 (Claude Code)\n"),
         "claude auth status": ok(CLAUDE_AUTH),
         "claude -p": ok(CLAUDE_JSON),
@@ -119,10 +128,24 @@ CODEX_JSONL = "\n".join(json.dumps(e) for e in [
 ])
 
 
+def codex_message(text):
+    return "\n".join(json.dumps(e) for e in [
+        {"type": "thread.started", "thread_id": "t1"},
+        {"type": "item.completed", "item": {"type": "agent_message", "text": text}},
+        {"type": "turn.completed", "usage": {"input_tokens": 300, "output_tokens": 60}},
+    ])
+
+
+def review_reply(argv):
+    """The good verdict in the output format of whichever CLI asked."""
+    return ok(codex_message(GOOD_VERDICT) if argv[0] == "codex" else CLAUDE_REVIEW_JSON)
+
+
 def codex_rules(**overrides):
     rules = repo_rules()
     rules.update({
         "failing unit test": ok(CODEX_JSONL),
+        REVIEW_NEEDLE: review_reply,
         "codex --version": ok("codex-cli 1.2.3\n"),
         "codex login status": ok("Logged in using ChatGPT\n"),
         "codex exec": ok(CODEX_JSONL),
@@ -266,9 +289,14 @@ class CodexProbeTests(unittest.TestCase):
         self.assertEqual(record["status"], "failed")
 
 
+def is_review(body):
+    return REVIEW_NEEDLE in json.dumps(body)
+
+
 def chat_ok(url, headers, body, timeout):
+    reply = GOOD_VERDICT if is_review(body) else "OK"
     return HttpResponse(200, json.dumps({
-        "model": body["model"], "choices": [{"message": {"content": "OK"}}],
+        "model": body["model"], "choices": [{"message": {"content": reply}}],
         "usage": {"prompt_tokens": 9, "completion_tokens": 1}}))
 
 
@@ -333,8 +361,9 @@ class ApiProbeTests(unittest.TestCase):
 
         def post(url, headers, body, timeout):
             seen["url"], seen["headers"] = url, headers
+            reply = GOOD_VERDICT if is_review(body) else "OK"
             return HttpResponse(200, json.dumps({
-                "candidates": [{"content": {"parts": [{"text": "OK"}]}}],
+                "candidates": [{"content": {"parts": [{"text": reply}]}}],
                 "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 1},
                 "modelVersion": "gemini-flash-next"}))
         env = {"GEMINI_API_KEY": "AIza" + "Sy0123456789abcdefghijABCDEFGHIJ"}

@@ -15,6 +15,7 @@ from .base import ProbeContext, StepOutcome
 from .cli_adapters import PROBE_PROMPT
 from .discovery import PROVIDER_ENDPOINTS
 from .registry import get_profile
+from .review_probe import REVIEW_MAX_TOKENS, REVIEW_PROMPT, budget_outcome, judge
 
 
 
@@ -62,10 +63,11 @@ class ApiAdapter:
             return StepOutcome("fail", "authentication rejected (HTTP %d)" % response.status)
         return StepOutcome("fail", "catalog request failed (HTTP %d)" % response.status)
 
-    def inference_request(self, ctx: ProbeContext) -> tuple[str, dict]:
+    def inference_request(self, ctx: ProbeContext, prompt: str = PROBE_PROMPT,
+                          max_tokens: int = PROBE_MAX_TOKENS) -> tuple[str, dict]:
         return (self.base_url + "/chat/completions",
-                {"model": ctx.model, "max_tokens": PROBE_MAX_TOKENS,
-                 "messages": [{"role": "user", "content": PROBE_PROMPT}]})
+                {"model": ctx.model, "max_tokens": max_tokens,
+                 "messages": [{"role": "user", "content": prompt}]})
 
     def parse_inference(self, data: dict, ctx: ProbeContext) -> dict[str, Any]:
         choices = data.get("choices") or [{}]
@@ -103,8 +105,57 @@ class ApiAdapter:
     def repo_exercise(self, ctx: ProbeContext) -> StepOutcome:
         return StepOutcome("skip", "not a coding runner")
 
+    def review(self, ctx: ProbeContext) -> StepOutcome:
+        """Planted-defect review (``review_probe``), within the token budget."""
+        if not ctx.model:
+            return StepOutcome("fail", "no live model resolved from the catalog")
+        over = budget_outcome(ctx.policy, self.name)
+        if over is not None:
+            return over
+        url, body = self.inference_request(ctx, REVIEW_PROMPT, REVIEW_MAX_TOKENS)
+        response = ctx.http_post(url, self.headers(ctx), body, ctx.step_timeout)
+        if response.status == 429:
+            # One retry after the provider's own wait, kept well inside the step.
+            wait = _retry_after(response, ctx.step_timeout / 3.0)
+            if wait is not None:
+                ctx.sleep(wait)
+                response = ctx.http_post(url, self.headers(ctx), body, ctx.step_timeout)
+        if response.status in (413, 429):
+            return StepOutcome("skip", "budget_limit: %s refused the review probe (HTTP %d)"
+                               % (self.name, response.status))
+        if response.status != 200:
+            return StepOutcome("fail", "review request failed (HTTP %d)" % response.status)
+        try:
+            data = json.loads(response.body)
+        except ValueError:
+            return StepOutcome("fail", "review returned invalid JSON")
+        if not isinstance(data, dict):
+            return StepOutcome("fail", "review returned an unexpected shape")
+        parsed = self.parse_inference(data, ctx)
+        text = parsed.get("text") if isinstance(parsed.get("text"), str) else ""
+        if not text.strip() and parsed.get("finish_reason") in ("length", "MAX_TOKENS"):
+            return StepOutcome("fail", "malformed verdict: output budget exhausted "
+                               "(finish_reason length)")
+        outcome = judge(text)
+        outcome.metadata = {k: parsed.get(k) for k in ("input_tokens", "output_tokens")}
+        return outcome
+
     def cancellation(self, ctx: ProbeContext) -> StepOutcome:
         return StepOutcome("skip", "api runner: per request timeout enforced by the harness")
+
+
+def _retry_after(response, limit: float) -> float | None:
+    """Seconds from a Retry-After header when present and within ``limit``."""
+    headers = getattr(response, "headers", None) or {}
+    raw = None
+    for key, value in dict(headers).items():
+        if str(key).lower() == "retry-after":
+            raw = value
+    try:
+        wait = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return wait if 0 <= wait <= limit else None
 
 
 class GroqAdapter(ApiAdapter):
@@ -141,11 +192,12 @@ class GeminiAdapter(ApiAdapter):
     def headers(self, ctx: ProbeContext) -> dict[str, str]:
         return {"x-goog-api-key": self._key(ctx), "Accept": "application/json"}
 
-    def inference_request(self, ctx: ProbeContext) -> tuple[str, dict]:
+    def inference_request(self, ctx: ProbeContext, prompt: str = PROBE_PROMPT,
+                          max_tokens: int = PROBE_MAX_TOKENS) -> tuple[str, dict]:
         model = urllib.parse.quote(str(ctx.model), safe="")
         return ("%s/models/%s:generateContent" % (self.base_url, model),
-                {"contents": [{"parts": [{"text": PROBE_PROMPT}]}],
-                 "generationConfig": {"maxOutputTokens": PROBE_MAX_TOKENS, "temperature": 0}})
+                {"contents": [{"parts": [{"text": prompt}]}],
+                 "generationConfig": {"maxOutputTokens": max_tokens, "temperature": 0}})
 
     def parse_inference(self, data: dict, ctx: ProbeContext) -> dict[str, Any]:
         text = ""
