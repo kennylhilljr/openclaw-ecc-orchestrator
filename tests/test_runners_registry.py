@@ -84,6 +84,9 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(registry.model_family("claude", None), "anthropic")
         self.assertEqual(registry.model_family("codex", "anything"), "openai")
         self.assertTrue(registry.model_family("groq", "zzz-unknown").startswith("unknown"))
+        # The Kimi runner is retired (issue #84); hosted Kimi models keep their family.
+        self.assertEqual(registry.model_family("groq", "kimi-k2-instruct"), "moonshot")
+        self.assertEqual(registry.model_family("openrouter", "moonshotai/kimi-k2"), "moonshot")
 
 
 if __name__ == "__main__":

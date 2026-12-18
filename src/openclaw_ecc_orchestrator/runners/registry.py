@@ -103,13 +103,16 @@ PROFILES: dict[str, RunnerProfile] = {
         notes="fallback and review only, pinned approved models and explicit data policy."),
 }
 
+# Model id hints for hosting providers (OpenRouter, Groq). The Kimi runner is
+# retired, but Kimi models hosted elsewhere still belong to the moonshot family
+# for reviewer independence.
 _FAMILY_HINTS = (
     ("anthropic/", "anthropic"), ("claude", "anthropic"),
     ("openai/", "openai"), ("gpt", "openai"), ("o1", "openai"), ("o3", "openai"),
     ("o4", "openai"), ("codex", "openai"),
     ("google/", "google"), ("gemini", "google"), ("gemma", "google"),
     ("meta-llama/", "meta"), ("llama", "meta"),
-    ("moonshotai/", "moonshot"), ("moonshot", "moonshot"),
+    ("moonshotai/", "moonshot"), ("kimi", "moonshot"), ("moonshot", "moonshot"),
     ("qwen/", "alibaba"), ("qwen", "alibaba"),
     ("deepseek", "deepseek"), ("mistralai/", "mistral"), ("mistral", "mistral"),
     ("mixtral", "mistral"), ("x-ai/", "xai"), ("grok", "xai"),
