@@ -302,6 +302,12 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(len(report.warnings), 4, report.warnings)
         self.assertTrue(all("retired" in w and "kimi" in w for w in report.warnings))
 
+    def test_kimi_spelled_differently_is_an_error_like_any_retired_provider(self):
+        for name in (" Kimi ", "KIMI"):
+            report = schemas.validate_repository_policy(policy(allowed_providers=["claude", name]))
+            self.assertFalse(report.ok, name)
+            self.assertTrue(any("retired" in e for e in report.errors))
+
     def test_policy_naming_only_retired_kimi_loads_but_routes_nothing(self):
         from openclaw_ecc_orchestrator.routing.selection import select_runner
         doc = policy(allowed_providers=["kimi"])

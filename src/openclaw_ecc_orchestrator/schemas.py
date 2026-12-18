@@ -61,8 +61,10 @@ KNOWN_PROVIDERS = ("claude", "codex", "gemini", "groq", "openrouter")
 RETIRED_PROVIDERS = ("windsurf", "pi", "openai-api", "openai_api", "openai-api-coding",
                      "openai", "kimi")
 # Retired after repository policies already named them (Kimi, 2026-12-17). A
-# policy that still lists one loads with a warning and the name is ignored, so
-# an old config keeps working while routing and certification refuse it.
+# policy that still lists one, spelled exactly as it was valid before, loads
+# with a validation warning and the name is ignored, so an old config keeps
+# working while routing and certification refuse it. Other spellings are
+# errors like any retired provider.
 WITHDRAWN_PROVIDERS = ("kimi",)
 # Provider names a policy document may carry: active ones plus withdrawn ones,
 # which load with a warning and are ignored.
@@ -557,7 +559,7 @@ def validate_repository_policy(doc: Any) -> ValidationReport:
                                                       allow_empty=False):
         for name in providers:
             norm = normalize_provider(name)
-            if norm in WITHDRAWN_PROVIDERS:
+            if name in WITHDRAWN_PROVIDERS:
                 report.warnings.append(withdrawn_warning("allowed_providers", name))
             elif norm in RETIRED_PROVIDERS:
                 report.error("allowed_providers contains retired provider %s" % _show(name))
@@ -574,7 +576,7 @@ def validate_repository_policy(doc: Any) -> ValidationReport:
     authors = doc.get("author_providers")
     if "author_providers" in doc and _check_str_list(authors, "author_providers", report, allow_empty=False):
         for name in authors:
-            if normalize_provider(name) in WITHDRAWN_PROVIDERS:
+            if name in WITHDRAWN_PROVIDERS:
                 report.warnings.append(withdrawn_warning("author_providers", name))
             elif name not in allowed:
                 report.error("author_providers contains %s, which allowed_providers does not allow" % _show(name))
@@ -677,7 +679,7 @@ def validate_repository_policy(doc: Any) -> ValidationReport:
 
 
 def _check_provider_key(name: Any, label: str, report: ValidationReport) -> None:
-    if normalize_provider(name) in WITHDRAWN_PROVIDERS:
+    if name in WITHDRAWN_PROVIDERS:
         report.warnings.append(withdrawn_warning(label, name))
     elif is_retired(name):
         report.error("%s references retired provider %s" % (label, _show(name)))
