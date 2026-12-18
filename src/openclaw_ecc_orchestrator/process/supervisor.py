@@ -523,7 +523,7 @@ class ProcessHandle:
                 try:
                     self._signal_strays(signal.SIGKILL)
                 except Exception:  # noqa: BLE001 - the result must still be recorded
-                    pass
+                    self._strays_unchecked = True
             returncode = None
             try:
                 returncode = self._proc.wait(timeout=max(self.grace, 1.0))
