@@ -309,6 +309,7 @@ class ProcessHandle:
         self.tmpdir = None  # the RUNNER_TMPDIR_TOKEN folder, removed in _finish
         self._strays = {}  # pid -> ps start time of descendants outside our group
         self._strays_signalled = 0
+        self._strays_unchecked = False  # a needed ``ps`` read failed
         self._process_table = process_table  # replaced in tests
 
     # == lifecycle ==
@@ -442,6 +443,7 @@ class ProcessHandle:
         matches. Best effort: a failing ``ps`` signals nothing new."""
         table = self._process_table()
         if table is None:
+            self._strays_unchecked = True
             return
         for pid in list(self._strays):
             entry = table.get(pid)
@@ -669,6 +671,7 @@ class ProcessHandle:
             "cancel_reason": self._cancel_reason if cancelled else None,
             "escalated_to_kill": escalated,
             "strays_signalled": self._strays_signalled,
+            "strays_unchecked": self._strays_unchecked,
             "error": self.redactor.redact(error) if error else error,
             "log_path": self.log_path,
             "lines": counts or {"stdout": 0, "stderr": 0},

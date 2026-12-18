@@ -252,6 +252,7 @@ class SupervisorTests(unittest.TestCase):
         res = handle.wait(10)
         self.assertTrue(res["cancelled"])
         self.assertGreaterEqual(res["strays_signalled"], 1)
+        self.assertFalse(res["strays_unchecked"])
         self._assert_gone(stray)
 
     def test_timeout_kills_a_descendant_in_its_own_process_group(self):
@@ -280,8 +281,8 @@ class SupervisorTests(unittest.TestCase):
         self._assert_gone(stray)
 
     def test_a_stray_forked_after_the_first_signal_is_followed(self):
-        # The stray starts its own child when it gets SIGTERM; the child is
-        # reached through the tracked stray even after the CLI is gone.
+        # The stray starts its own child when it gets SIGTERM; that child is
+        # still signalled on escalation (the CLI ignores SIGTERM here).
         child_file = os.path.join(self.tmp, "late.pid")
         stray_code = (
             "import signal, subprocess, sys, time\n"
@@ -317,8 +318,10 @@ class SupervisorTests(unittest.TestCase):
             killed.clear()
             handle._signal_strays(9)  # same pid, new start time: another process
             self.assertEqual(killed, [])
+            self.assertFalse(handle._strays_unchecked)
             handle._signal_strays(9)  # ps failed: nothing signalled, no error
             self.assertEqual(killed, [])
+            self.assertTrue(handle._strays_unchecked)
 
     def test_process_table_parses_ps_and_skips_zombies(self):
         out = ("    1     0     1 Ss   Tue Dec 15 21:09:15 2026\n"
