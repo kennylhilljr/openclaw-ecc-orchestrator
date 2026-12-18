@@ -2,7 +2,7 @@
 # Weekly runner recertification for openclaw-ecc-orchestrator (macOS).
 #
 # Usage:
-#   bin/recertify-weekly          certify claude, codex, gemini, groq and kimi
+#   bin/recertify-weekly          certify claude, codex, gemini and groq
 #   bin/recertify-weekly check    check the setup only: no model calls, no keys read
 #
 # Meant for a launchd user agent (see integrations/launchd/README.md), so it
@@ -18,7 +18,7 @@
 set -u
 
 REPO=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-RUNNERS=${ECC_RECERT_RUNNERS:-claude,codex,gemini,groq,kimi}
+RUNNERS=${ECC_RECERT_RUNNERS:-claude,codex,gemini,groq}
 MODE=${1:-run}
 
 notify() {
@@ -70,7 +70,7 @@ check() {
       echo "$tool:  not found"; ok=1
     fi
   done
-  for name in GEMINI_API_KEY GROQ_API_KEY MOONSHOT_API_KEY; do
+  for name in GEMINI_API_KEY GROQ_API_KEY; do
     if security find-generic-password -a "$USER" -s "$name" >/dev/null 2>&1; then
       echo "keychain: $name present"
     else

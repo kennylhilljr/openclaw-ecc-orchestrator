@@ -9,7 +9,7 @@ leading hyphens because these are shell commands to copy.
 | Agent | Script | When | What it does |
 | :- | :- | :- | :- |
 | `local.openclaw-ecc-orchestrator.inbox-processor` | `bin/inbox-processor` | at login, kept running | Applies approval decisions the OpenClaw plugin writes into the decision inbox, through the same checks as `approvals approve` (`approvals process-inbox --watch`). Needs no API keys. |
-| `local.openclaw-ecc-orchestrator.recertify` | `bin/recertify-weekly` | Sundays 09:00 | Certifies claude, codex, gemini, groq and kimi (certifications last 7 days), saves results under `.orchestration/runtime/cert-weekly-<stamp>/` and `cert-latest.json`, and shows a macOS notification with the outcome. Reads provider keys from the Keychain through `bin/with-keychain-secrets`. |
+| `local.openclaw-ecc-orchestrator.recertify` | `bin/recertify-weekly` | Sundays 09:00 | Certifies claude, codex, gemini and groq (Kimi is retired; certifications last 7 days), saves results under `.orchestration/runtime/cert-weekly-<stamp>/` and `cert-latest.json`, and shows a macOS notification with the outcome. Reads provider keys from the Keychain through `bin/with-keychain-secrets`. |
 
 Logs go to `~/Library/Logs/openclaw-ecc-orchestrator/`.
 

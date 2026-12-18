@@ -3,8 +3,8 @@
 ``select_runner`` picks the cheapest eligible certified runner for a tier.
 Eligibility, in order: not retired, known profile, certified, provider
 allowed by policy, not excluded, breaker not open, role permitted, class
-served, high-risk permission, conditional requirement (Kimi needs
-``large_context``), and a model resolved from the live catalog (API
+served, high-risk permission, conditional requirement (a profile's
+``conditional``, e.g. ``large_context``), and a model resolved from the live catalog (API
 runners) or policy ``cli_models`` aliases (CLI runners). OpenRouter models
 must also be in ``openrouter.approved_models``.
 

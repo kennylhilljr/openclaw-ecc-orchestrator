@@ -317,10 +317,12 @@ class ApiProbeTests(unittest.TestCase):
         record = probes.probe_runner("groq", ctx(http_post=chat_ok, env={}, model="m"))
         self.assertEqual(record["status"], "not_configured")
 
-    def test_kimi_absent_credentials_is_not_configured_not_error(self):
-        record = probes.probe_runner("kimi", ctx(env={}, model=None))
-        self.assertEqual(record["status"], "not_configured")
-        self.assertTrue(schemas.validate_certification_record(record).ok)
+    def test_retired_kimi_cannot_be_probed(self):
+        """Issue #84: Kimi is retired; there is no adapter to probe."""
+        from openclaw_ecc_orchestrator.runners.registry import RetiredRunnerError
+        self.assertNotIn("kimi", probes.ADAPTERS)
+        with self.assertRaises(RetiredRunnerError):
+            probes.probe_runner("kimi", ctx(env={}, model=None))
 
     def test_auth_rejected(self):
         record = probes.probe_runner("groq", ctx(

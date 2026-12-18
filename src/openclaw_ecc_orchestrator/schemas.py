@@ -56,10 +56,23 @@ ALL_CERTIFICATION_CHECKS = CERTIFICATION_CHECKS + OPTIONAL_CERTIFICATION_CHECKS
 USAGE_KINDS = ("implementation", "repair", "review", "probe")
 RUNNER_KINDS = ("coding_cli", "api")
 
-KNOWN_PROVIDERS = ("claude", "codex", "gemini", "groq", "openrouter", "kimi")
+KNOWN_PROVIDERS = ("claude", "codex", "gemini", "groq", "openrouter")
 # Retired or disabled for routine coding. Matching is case and space insensitive.
 RETIRED_PROVIDERS = ("windsurf", "pi", "openai-api", "openai_api", "openai-api-coding",
-                     "openai")
+                     "openai", "kimi")
+# Retired after repository policies already named them (Kimi, 2026-12-17). A
+# policy that still lists one, spelled exactly as it was valid before, loads
+# with a validation warning and the name is ignored, so an old config keeps
+# working while routing and certification refuse it. Other spellings are
+# errors like any retired provider.
+WITHDRAWN_PROVIDERS = ("kimi",)
+# Provider names a policy document may carry: active ones plus withdrawn ones,
+# which load with a warning and are ignored.
+POLICY_PROVIDER_NAMES = KNOWN_PROVIDERS + WITHDRAWN_PROVIDERS
+
+
+def withdrawn_warning(label: str, name: object) -> str:
+    return "%s names %s, which is retired; it is ignored, remove it" % (label, _show(name))
 
 
 def normalize_provider(name: object) -> str:
@@ -149,7 +162,7 @@ DOCUMENT_SPECS: dict[str, dict] = {
                      "catalog_max_age_seconds", "health", "review_independence", "generated_file_couplings"],
         "nested_required": {"budget": ["max_cost_usd_per_unit", "max_cost_usd_total",
                                        "max_minutes_per_unit"]},
-        "enums": {"allowed_providers[]": list(KNOWN_PROVIDERS)},
+        "enums": {"allowed_providers[]": list(POLICY_PROVIDER_NAMES)},
     },
     "routing_decision": {
         "file": "routing_decision.schema.json",
@@ -546,12 +559,16 @@ def validate_repository_policy(doc: Any) -> ValidationReport:
                                                       allow_empty=False):
         for name in providers:
             norm = normalize_provider(name)
-            if norm in RETIRED_PROVIDERS:
+            if name in WITHDRAWN_PROVIDERS:
+                report.warnings.append(withdrawn_warning("allowed_providers", name))
+            elif norm in RETIRED_PROVIDERS:
                 report.error("allowed_providers contains retired provider %s" % _show(name))
             elif norm not in KNOWN_PROVIDERS or norm != name:
                 report.error("allowed_providers contains unknown provider %s" % _show(name))
             else:
                 allowed.append(norm)
+        if not allowed and not report.errors:
+            report.warnings.append("allowed_providers names no active provider; nothing can be routed")
 
     if "review_independence" in doc and doc["review_independence"] not in ("provider", "persona"):
         report.error("review_independence must be provider or persona")
@@ -559,7 +576,9 @@ def validate_repository_policy(doc: Any) -> ValidationReport:
     authors = doc.get("author_providers")
     if "author_providers" in doc and _check_str_list(authors, "author_providers", report, allow_empty=False):
         for name in authors:
-            if name not in allowed:
+            if name in WITHDRAWN_PROVIDERS:
+                report.warnings.append(withdrawn_warning("author_providers", name))
+            elif name not in allowed:
                 report.error("author_providers contains %s, which allowed_providers does not allow" % _show(name))
 
     budget = _obj(doc, "budget", report)
@@ -660,7 +679,9 @@ def validate_repository_policy(doc: Any) -> ValidationReport:
 
 
 def _check_provider_key(name: Any, label: str, report: ValidationReport) -> None:
-    if is_retired(name):
+    if name in WITHDRAWN_PROVIDERS:
+        report.warnings.append(withdrawn_warning(label, name))
+    elif is_retired(name):
         report.error("%s references retired provider %s" % (label, _show(name)))
     elif name not in KNOWN_PROVIDERS:
         report.error("%s references unknown provider %s" % (label, _show(name)))
@@ -1139,12 +1160,12 @@ def _repository_policy_schema() -> dict:
             "allowed_providers": {
                 "type": "array",
                 "minItems": 1,
-                "items": {"type": "string", "enum": list(KNOWN_PROVIDERS)},
+                "items": {"type": "string", "enum": list(POLICY_PROVIDER_NAMES)},
             },
             "author_providers": {
                 "type": "array",
                 "minItems": 1,
-                "items": {"type": "string", "enum": list(KNOWN_PROVIDERS)},
+                "items": {"type": "string", "enum": list(POLICY_PROVIDER_NAMES)},
                 "description": "Providers that may author units (default: every allowed provider whose runner can author). Lets API providers review without authoring while dispatch launches coding CLIs only.",
             },
             "review_independence": {
@@ -1165,7 +1186,7 @@ def _repository_policy_schema() -> dict:
             },
             "model_preferences": {
                 "type": "object",
-                "propertyNames": {"enum": list(KNOWN_PROVIDERS)},
+                "propertyNames": {"enum": list(POLICY_PROVIDER_NAMES)},
                 "additionalProperties": {
                     "type": "object",
                     "propertyNames": {"enum": list(CAPABILITY_CLASSES)},
@@ -1175,7 +1196,7 @@ def _repository_policy_schema() -> dict:
             },
             "cli_models": {
                 "type": "object",
-                "propertyNames": {"enum": list(KNOWN_PROVIDERS)},
+                "propertyNames": {"enum": list(POLICY_PROVIDER_NAMES)},
                 "additionalProperties": {
                     "type": "object",
                     "propertyNames": {"enum": list(CAPABILITY_CLASSES)},
@@ -1185,7 +1206,7 @@ def _repository_policy_schema() -> dict:
             "retired_model_ids": {"type": "array", "items": {"type": "string"}},
             "runner_costs": {
                 "type": "object",
-                "propertyNames": {"enum": list(KNOWN_PROVIDERS)},
+                "propertyNames": {"enum": list(POLICY_PROVIDER_NAMES)},
                 "additionalProperties": {
                     "type": "object",
                     "propertyNames": {"enum": list(CAPABILITY_CLASSES)},
@@ -1254,7 +1275,7 @@ def _repository_policy_schema() -> dict:
                 "description": "Path-pattern pairs which must be owned by the same work unit.",
             },
         },
-        "description": "Retired providers (windsurf, pi, openai-api) are rejected. openrouter in allowed_providers requires the openrouter block.",
+        "description": "Retired providers (windsurf, pi, openai-api) are rejected. Kimi is retired too but still accepted here: the runtime loads an older policy that names it with a warning and ignores the name. openrouter in allowed_providers requires the openrouter block.",
     }
 
 

@@ -26,14 +26,13 @@ CATALOG = {
         "openrouter": {"status": "ok", "error": None, "models": [
             m("vendor-b/cheap", 0.01, 0.01), m("anthropic/reviewer-model", 0.2, 1.0),
             m("vendor-z/unapproved", 0.001, 0.001)]},
-        "kimi": {"status": "ok", "error": None, "models": [m("kimi-long-context", 0.6, 2.5)]},
     },
 }
 
 POLICY = {
     "schema_version": "1.0", "high_risk_paths": ["**/security/**"],
     "required_checks": ["unit-tests"], "protected_commands": ["git push*"],
-    "allowed_providers": ["claude", "codex", "gemini", "groq", "openrouter", "kimi"],
+    "allowed_providers": ["claude", "codex", "gemini", "groq", "openrouter"],
     "budget": {"max_cost_usd_per_unit": 5, "max_cost_usd_total": 50, "max_minutes_per_unit": 60},
     "model_preferences": {
         "gemini": {"economical": ["gemini-flash-*"], "standard": ["gemini-mid-*"],
@@ -41,7 +40,6 @@ POLICY = {
         "groq": {"economical": ["retired-small-*", "open-small-*"]},
         "openrouter": {"economical": ["vendor-b/*", "vendor-z/*"],
                        "standard": ["anthropic/*"], "advanced": ["anthropic/*"]},
-        "kimi": {"standard": ["kimi-*"]},
     },
     "retired_model_ids": ["retired-small-1b"],
     "cli_models": {"codex": {"economical": "codex-econ", "standard": "codex-std",
@@ -54,7 +52,7 @@ POLICY = {
     "catalog_max_age_seconds": 86400,
 }
 
-ALL = ["claude", "codex", "gemini", "groq", "openrouter", "kimi"]
+ALL = ["claude", "codex", "gemini", "groq", "openrouter"]
 
 
 def sel(tier, runners=ALL, **kw):
@@ -135,10 +133,12 @@ class SelectRunnerTests(unittest.TestCase):
         self.assertNotEqual(result.runner, "groq")
         self.assertEqual(result.runner, "gemini")
 
-    def test_kimi_only_with_large_context(self):
-        result = sel(1, runners=["kimi", "codex"])
-        self.assertEqual(result.runner, "codex")
-        self.assertEqual(sel(1, runners=["kimi", "codex"], large_context=True).runner, "kimi")
+    def test_retired_kimi_is_rejected_for_author_and_review(self):
+        """Issue #84: Kimi is retired; a certified name alone never routes it."""
+        for role in ("author", "review"):
+            result = sel(1, runners=["kimi", "codex"], large_context=True, role=role)
+            self.assertEqual(result.runner, "codex")
+            self.assertIn({"runner": "kimi", "reason": "retired runner"}, result.rejected)
 
     def test_claude_not_a_tier0_author_but_coordinates(self):
         self.assertFalse(sel(0, runners=["claude"]).ok)

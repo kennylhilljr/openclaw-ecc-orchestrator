@@ -2,7 +2,7 @@
   "$id": "https://openclaw.invalid/schemas/repository_policy.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "Retired providers (windsurf, pi, openai-api) are rejected. openrouter in allowed_providers requires the openrouter block.",
+  "description": "Retired providers (windsurf, pi, openai-api) are rejected. Kimi is retired too but still accepted here: the runtime loads an older policy that names it with a warning and ignores the name. openrouter in allowed_providers requires the openrouter block.",
   "properties": {
     "allowed_providers": {
       "items": {

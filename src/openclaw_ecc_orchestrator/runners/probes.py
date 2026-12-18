@@ -28,7 +28,7 @@ from typing import Callable
 
 from ..handoffs.redaction import contains_secret, inspection_findings, redact_text
 from ..schemas import ALL_CERTIFICATION_CHECKS, SCHEMA_VERSION
-from .api_adapters import GeminiAdapter, GroqAdapter, KimiAdapter, OpenRouterAdapter
+from .api_adapters import GeminiAdapter, GroqAdapter, OpenRouterAdapter
 from .base import (CancelResult, CommandResult, ProbeContext, StepOutcome,
                    default_cancel_runner, default_command_runner, default_http_post,
                    minimal_env, run_with_timeout)
@@ -45,7 +45,6 @@ ADAPTERS = {
     "gemini": GeminiAdapter,
     "groq": GroqAdapter,
     "openrouter": OpenRouterAdapter,
-    "kimi": KimiAdapter,
 }
 
 _STEP_ORDER = (

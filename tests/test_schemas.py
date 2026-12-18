@@ -290,6 +290,37 @@ class PolicyTests(unittest.TestCase):
                 self.assertFalse(report.ok)
                 self.assertTrue(any("retired" in e for e in report.errors))
 
+    def test_retired_kimi_in_an_older_policy_warns_and_is_ignored(self):
+        """Issue #84: Kimi is retired, but a policy written before that still loads."""
+        self.assertTrue(schemas.is_retired("kimi"))
+        self.assertNotIn("kimi", schemas.KNOWN_PROVIDERS)
+        report = schemas.validate_repository_policy(policy(
+            allowed_providers=["claude", "codex", "kimi"], author_providers=["claude", "kimi"],
+            model_preferences={"kimi": {"standard": ["kimi-k2*"]}},
+            runner_costs={"kimi": {"standard": 0.03}}))
+        self.assertTrue(report.ok, report.errors)
+        self.assertEqual(len(report.warnings), 4, report.warnings)
+        self.assertTrue(all("retired" in w and "kimi" in w for w in report.warnings))
+
+    def test_kimi_spelled_differently_is_an_error_like_any_retired_provider(self):
+        for name in (" Kimi ", "KIMI"):
+            report = schemas.validate_repository_policy(policy(allowed_providers=["claude", name]))
+            self.assertFalse(report.ok, name)
+            self.assertTrue(any("retired" in e for e in report.errors))
+
+    def test_policy_naming_only_retired_kimi_loads_but_routes_nothing(self):
+        from openclaw_ecc_orchestrator.routing.selection import select_runner
+        doc = policy(allowed_providers=["kimi"])
+        report = schemas.validate_repository_policy(doc)
+        self.assertTrue(report.ok, report.errors)
+        self.assertTrue(any("no active provider" in w for w in report.warnings), report.warnings)
+        self.assertFalse(select_runner(1, ["codex", "kimi"], None, doc).ok)
+
+    def test_json_schema_accepts_kimi_like_the_runtime(self):
+        props = schemas.json_schemas()["repository_policy.schema.json"]["properties"]
+        self.assertIn("kimi", props["allowed_providers"]["items"]["enum"])
+        self.assertIn("kimi", props["model_preferences"]["propertyNames"]["enum"])
+
     def test_unknown_provider_rejected(self):
         self.assertFalse(schemas.validate_repository_policy(
             policy(allowed_providers=["claude", "mystery"])).ok)

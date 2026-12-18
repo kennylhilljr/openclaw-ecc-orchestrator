@@ -37,5 +37,12 @@ class CertificationSummaryTest(S.CliTestBase):
         self.assertIn("runner_selected", failed)
         self.assertIn("no eligible certified runner", failed["runner_selected"])
 
+    def test_a_retired_kimi_record_in_a_summary_is_excluded_not_fatal(self):
+        """Issue #84: cert-latest.json written before Kimi retired still loads; Kimi is just not routed."""
+        self.write_summary(S.certification("kimi", kind="api"), S.certification("codex"), S.certification("claude"))
+        self.create_run()
+        doc = self.ok(self.dispatch("alpha", "alpha.txt=a"))
+        self.assertEqual(self.unit("alpha")["runner"], "codex")
+
 if __name__ == "__main__":
     unittest.main()

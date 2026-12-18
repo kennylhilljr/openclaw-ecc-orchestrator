@@ -1,7 +1,7 @@
 """Live runner certification entry point (MIGRATION_SPEC Phase 3).
 
     python3 -m openclaw_ecc_orchestrator.runners.certify \\
-        --runners claude,codex,gemini,groq,openrouter,kimi --out DIR [--dry-run]
+        --runners claude,codex,gemini,groq,openrouter --out DIR [--dry-run]
 
 Runs the certification checks (``probes.probe``: the seven required checks
 plus the planted-defect ``review`` check) for each runner, one runner at a
@@ -54,7 +54,7 @@ from .discovery import (PROVIDER_ENDPOINTS, default_http_get, fetch_catalog, ran
 from .probes import ADAPTERS, probe
 from .registry import certified_runners, get_profile
 
-DEFAULT_RUNNERS = ("claude", "codex", "gemini", "groq", "openrouter", "kimi")
+DEFAULT_RUNNERS = ("claude", "codex", "gemini", "groq", "openrouter")
 MAX_STEP_TIMEOUT = 180.0
 DEFAULT_STEP_TIMEOUT = 170.0
 DEFAULT_EFFORT = "low"
@@ -66,12 +66,9 @@ DEFAULT_API_PREFERENCES = {
     # Groq's 2026-10 catalog has no "instant" or 8b model; its small general
     # model is openai/gpt-oss-20b. Guard, speech and safeguard models never match.
     "groq": ["*instant*", "*-8b*", "*/gpt-oss-20b", "gpt-oss-20b", "*small*", "*mini*"],
-    # Prefer the k2 coding models; kimi-k3 (reasoning only, max effort by
-    # default) is the flagship, kept for long context work, not cheap probes.
-    "kimi": ["kimi-k2*-code", "kimi-k2*", "kimi-*", "moonshot-v1-8k*"],
     "openrouter": [],
 }
-ECONOMICAL_WORKERS = ("gemini", "groq", "kimi", "openrouter")
+ECONOMICAL_WORKERS = ("gemini", "groq", "openrouter")
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 _TRANSCRIPT_LIMIT = 200_000
 

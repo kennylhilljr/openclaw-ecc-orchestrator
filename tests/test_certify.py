@@ -102,7 +102,7 @@ class RunTests(Harness):
         self.assertNotIn(GROQ_KEY, read(os.path.join(self.out, "groq.transcript.log")))
 
     def test_missing_keys_not_configured(self):
-        summary = certify.run(self.opts(["gemini", "groq", "kimi"]), self.deps())
+        summary = certify.run(self.opts(["gemini", "groq"]), self.deps())
         for result in summary["results"]:
             self.assertEqual(result["record"]["status"], "not_configured")
             self.assertEqual(result["model_selection"]["catalog_status"], "not_configured")
@@ -154,6 +154,15 @@ class RunTests(Harness):
             certify.run(self.opts(["claude", "windsurf"]), self.deps())
         with self.assertRaises(RetiredRunnerError):
             certify.run(self.opts(["openai-api"]), self.deps())
+        with self.assertRaises(RetiredRunnerError) as caught:
+            certify.run(self.opts(["claude", "kimi"]), self.deps())
+        self.assertIn("retired", str(caught.exception))
+
+    def test_kimi_is_not_a_default_runner(self):
+        """Issue #84: Kimi is retired, so a default certification run leaves it out."""
+        self.assertNotIn("kimi", certify.DEFAULT_RUNNERS)
+        self.assertNotIn("kimi", certify.ECONOMICAL_WORKERS)
+        self.assertNotIn("kimi", certify.DEFAULT_API_PREFERENCES)
 
     def test_workdirs_are_created_and_removed_under_work_root(self):
         opts = certify.Options(runners=("claude",), out=self.out, work_root=self.work,
@@ -209,9 +218,11 @@ class DryRunTests(Harness):
     def test_main_dry_run_and_bounds(self):
         buf = io.StringIO()
         with redirect_stdout(buf):
-            self.assertEqual(certify.main(["--runners", "kimi", "--out", self.out,
+            self.assertEqual(certify.main(["--runners", "groq", "--out", self.out,
                                            "--dry-run"]), 0)
-        self.assertIn('"kimi"', buf.getvalue())
+        self.assertIn('"groq"', buf.getvalue())
+        with self.assertRaises(RetiredRunnerError):
+            certify.main(["--runners", "kimi", "--out", self.out, "--dry-run"])
         with self.assertRaises(SystemExit):
             certify.main(["--out", self.out, "--dry-run", "--step-timeout", "600"])
         with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):

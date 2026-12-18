@@ -42,7 +42,7 @@ option of any subcommand lists them in full.
 | `approvals process-inbox` | consumer | validate and apply the decision files OpenClaw wrote into the inbox, once or as a standing processor (`watch`); `dry-run` changes nothing |
 | `events tail` | read only | print the event log; `since-seq`, `run-id`, `limit`, `follow` with `interval` and `max-polls` |
 | `doctor` | read only | local self checks |
-| `catalog-refresh` | writes the catalog snapshot | fetch the live model catalogs of the API providers (`providers`, default Gemini, Groq and Kimi) into the configured `catalog` file (or `out`); run it through `bin/with-keychain-secrets` so the keys come from the Keychain |
+| `catalog-refresh` | writes the catalog snapshot | fetch the live model catalogs of the API providers (`providers`, default Gemini and Groq) into the configured `catalog` file (or `out`); run it through `bin/with-keychain-secrets` so the keys come from the Keychain |
 | `preflight` | throwaway worktrees only | round trip through every certified coding runner: the real unit prompt, command line, environment and permissions must write a file, commit, run the gate commands (the uv version and a short git status), and write a schema valid handoff to the real handoff path; the orchestrator then runs a gate command; worktrees and branches are removed (`keep` keeps them); `runner` checks one |
 | `review-plan` | writes review records only | print a plan and its hash; with `approve` write a review record |
 
@@ -355,9 +355,9 @@ lives in `integrations/launchd/`.
   missing or older than certified, or denied a tool goes to `needs_user`
   with the exact fix and does not charge the budget. `status` shows each
   unit's `last_failure`.
-* **Team roles on API providers.** Gemini, Kimi and Groq personas read
-  their keys from the environment (`GEMINI_API_KEY`, `MOONSHOT_API_KEY`,
-  `GROQ_API_KEY`); run `team-review` through `bin/with-keychain-secrets` so
+* **Team roles on API providers.** Gemini and Groq personas read
+  their keys from the environment (`GEMINI_API_KEY`, `GROQ_API_KEY`); Kimi
+  is retired; run `team-review` through `bin/with-keychain-secrets` so
   the keys come from the Keychain. The repository policy needs
   `model_preferences` for those providers and the catalog for model ids. The
   per turn cost cap applies only to per token prices from the catalog;

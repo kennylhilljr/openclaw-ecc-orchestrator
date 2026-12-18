@@ -67,7 +67,7 @@ class DriveBase(TeamBase):
         from openclaw_ecc_orchestrator.runners.discovery import HttpResponse
         prompt = (body.get("messages") or [{}])[0].get("content") or \
             ((body.get("contents") or [{}])[0].get("parts") or [{}])[0].get("text") or ""
-        provider = "gemini" if "googleapis" in url else ("kimi" if "moonshot" in url else "groq")
+        provider = "gemini" if "googleapis" in url else "groq"
         r = self.role_of_prompt(prompt)
         self.calls.append((r, provider))
         text = "" if (r, provider) in getattr(self, "silent", ()) else self.reply(r, None)
@@ -87,7 +87,7 @@ class DriveBase(TeamBase):
         step = TeamStep(self.c, cfg, state_dir=self.state_root, worktree_root=os.path.join(self.tmp, "wt"),
                         logs_dir=os.path.join(self.state_root, "logs"), supervisor=sup, clock=self.clock,
                         cli_override=self.cli_override, http_post=self.http_post,
-                        env={"GEMINI_API_KEY": "g", "MOONSHOT_API_KEY": "k", "GROQ_API_KEY": "q"})
+                        env={"GEMINI_API_KEY": "g", "GROQ_API_KEY": "q"})
         self.dispatched = []
 
         def dispatch(uid):
@@ -330,11 +330,11 @@ class DriveTests(DriveBase):
     def test_product_owner_pair_proceeds_on_one_provider(self):
         """Owner decision (rmcp-m0f): a silent provider is skipped, not a reject, and the pair may share
         a provider as two personas in separate sessions."""
-        self.silent = {("product_owner", p) for p in ("claude", "codex", "gemini", "groq")}
+        self.silent = {("product_owner", "claude")}
         res = self.make(self.units2()).go()
         self.assertTrue(res["ok"], json.dumps(res, indent=1, default=str)[:3000])
         owners = [p for r, p in self.calls if r == "product_owner" and (r, p) not in self.silent]
-        self.assertEqual(owners, ["kimi", "kimi"])
+        self.assertEqual(owners, ["codex", "codex"])
 
     def test_at_td_13_cost_ceiling_stops_cleanly(self):
         """AT-TD-13: the drive stops at its cost ceiling."""
