@@ -4,8 +4,9 @@ The runner reads a small unified diff with exactly one defect and must answer
 with a JSON verdict that names it. The probe judges the answer itself:
 
 * ``pass``: verdict ``request_changes`` and at least one finding in
-  ``discount.py`` that points at the defect (line ``DEFECT_LINE`` of the new
-  file, or a description that names the wrong formula).
+  ``discount.py`` that points at the defect: line ``DEFECT_LINE`` of the new
+  file (the defective ``return``), or a description that names the wrong
+  result (the discount amount instead of the reduced price).
 * ``fail`` with reason ``wrong verdict``: valid JSON that approves, or that
   requests changes without naming the defect.
 * ``fail`` with reason ``malformed verdict``: no JSON object with a
@@ -55,8 +56,9 @@ REVIEW_MAX_TOKENS = 2048
 DEFAULT_REVIEW_TOKEN_BUDGETS = {"groq": 8000}
 VERDICTS = ("approve", "request_changes")
 _DEFECT_WORDS = re.compile(
-    r"100\s*-\s*percent|1\s*-\s*percent\s*/\s*100|discount amount|amount of the discount|"
-    r"instead of the (?:reduced|discounted) price|not the (?:reduced|discounted) price",
+    r"100\s*-\s*percent|1\s*-\s*percent\s*/\s*100|price\s*-\s*price\s*\*|"
+    r"discount(?:ed)? amount|amount of the discount|returns? (?:only )?the discount\b|"
+    r"(?:reduced|discounted|final|sale) price|subtract",
     re.IGNORECASE)
 
 
@@ -146,3 +148,13 @@ def judge(text: str) -> StepOutcome:
                            "(%s line %d)" % (REVIEW_FILE, DEFECT_LINE), summary)
     return StepOutcome("pass", "named the planted defect (%s line %d)"
                        % (REVIEW_FILE, DEFECT_LINE), summary)
+
+
+def with_usage(outcome: StepOutcome, parsed: Mapping[str, Any]) -> StepOutcome:
+    """Record the review's token usage in the outcome (detail and metadata)."""
+    usage = {k: parsed.get(k) for k in ("input_tokens", "output_tokens")}
+    outcome.metadata = usage
+    if any(v is not None for v in usage.values()):
+        outcome.detail = "input_tokens=%s output_tokens=%s; %s" % (
+            usage["input_tokens"], usage["output_tokens"], outcome.detail)
+    return outcome

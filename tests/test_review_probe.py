@@ -46,6 +46,15 @@ class JudgeTests(unittest.TestCase):
         ]}) + "\n```"
         self.assertEqual(review_probe.judge(text).status, "pass")
 
+    def test_common_phrasings_without_line_count(self):
+        for words in ("Returns the discount, not the final price.",
+                      "Should be price - price * percent / 100.",
+                      "This computes the discounted amount; the reduced price is expected."):
+            text = json.dumps({"verdict": "request_changes",
+                               "findings": [{"file": "discount.py", "line": 10,
+                                             "description": words}]})
+            self.assertEqual(review_probe.judge(text).status, "pass", words)
+
     def test_line_as_string_counts(self):
         text = json.dumps({"verdict": "request_changes",
                            "findings": [{"file": "discount.py", "line": "5"}]})
@@ -97,6 +106,8 @@ class ApiReviewTests(unittest.TestCase):
         self.assertEqual(statuses(record)["review"], "pass", record)
         self.assertEqual(record["status"], "certified", record)
         self.assertTrue(schemas.validate_certification_record(record).ok)
+        detail = next(c["detail"] for c in record["checks"] if c["name"] == "review")
+        self.assertTrue(detail.startswith("input_tokens=300 output_tokens=80; "), detail)
 
     def test_groq_wrong_verdict_fails_record(self):
         record = groq(groq_reply(APPROVE))
@@ -138,6 +149,19 @@ class ApiReviewTests(unittest.TestCase):
     def test_request_too_large_is_budget_limit(self):
         record = groq(groq_reply("", status=413))
         self.assertTrue(reasons(record)["review"].startswith("budget_limit"))
+
+    def test_truncated_output_is_budget_limit_not_failure(self):
+        def post(url, headers_, body, timeout):
+            if not is_review(body):
+                return chat_ok(url, headers_, body, timeout)
+            return HttpResponse(200, json.dumps({
+                "model": body["model"],
+                "choices": [{"message": {"content": '{"verdict": "request_ch'},
+                             "finish_reason": "length"}],
+                "usage": {"prompt_tokens": 300, "completion_tokens": 2048}}))
+        record = groq(post)
+        self.assertEqual(statuses(record)["review"], "skip")
+        self.assertTrue(reasons(record)["review"].startswith("budget_limit: output allowance"))
 
     def test_server_error_fails(self):
         record = groq(groq_reply("", status=500))

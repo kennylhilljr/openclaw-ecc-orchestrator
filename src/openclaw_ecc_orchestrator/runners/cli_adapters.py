@@ -17,7 +17,7 @@ from ..handoffs.redaction import looks_secret_name
 from ..process.supervisor import RUNNER_TMPDIR_TOKEN, fill_runner_tmpdir, unlock_tree, wants_runner_tmpdir
 from .base import CancelResult, CommandResult, ProbeContext, StepOutcome
 from .registry import MIN_CLI_VERSIONS, get_profile, older_than, version_text
-from .review_probe import REVIEW_PROMPT, judge
+from .review_probe import REVIEW_PROMPT, judge, with_usage
 
 PROBE_PROMPT = "Reply with the single word OK and nothing else."
 EXERCISE_PROMPT = (
@@ -236,8 +236,7 @@ class CliAdapter:
             return failed
         parsed = self.parse_output(result.stdout)
         outcome = judge(parsed.get("text") or "")
-        outcome.metadata = {k: parsed.get(k) for k in ("input_tokens", "output_tokens")}
-        return outcome
+        return with_usage(outcome, parsed)
 
     def repo_exercise(self, ctx: ProbeContext) -> StepOutcome:
         """Disposable repo with one failing unittest: the agent must read, fix,

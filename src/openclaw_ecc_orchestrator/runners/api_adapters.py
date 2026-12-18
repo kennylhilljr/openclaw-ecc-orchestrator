@@ -15,7 +15,7 @@ from .base import ProbeContext, StepOutcome
 from .cli_adapters import PROBE_PROMPT
 from .discovery import PROVIDER_ENDPOINTS
 from .registry import get_profile
-from .review_probe import REVIEW_MAX_TOKENS, REVIEW_PROMPT, budget_outcome, judge
+from .review_probe import REVIEW_MAX_TOKENS, REVIEW_PROMPT, budget_outcome, judge, with_usage
 
 
 
@@ -133,12 +133,15 @@ class ApiAdapter:
             return StepOutcome("fail", "review returned an unexpected shape")
         parsed = self.parse_inference(data, ctx)
         text = parsed.get("text") if isinstance(parsed.get("text"), str) else ""
-        if not text.strip() and parsed.get("finish_reason") in ("length", "MAX_TOKENS"):
-            return StepOutcome("fail", "malformed verdict: output budget exhausted "
-                               "(finish_reason length)")
         outcome = judge(text)
-        outcome.metadata = {k: parsed.get(k) for k in ("input_tokens", "output_tokens")}
-        return outcome
+        if outcome.status == "fail" and outcome.reason == "malformed verdict" and \
+                parsed.get("finish_reason") in ("length", "MAX_TOKENS"):
+            # Cut off by the output allowance, which the token budget caps:
+            # a budget limit, not evidence about review ability.
+            return StepOutcome("skip", "budget_limit: output allowance of %d tokens exhausted "
+                               "before the verdict (finish_reason length)" % REVIEW_MAX_TOKENS,
+                               outcome.detail)
+        return with_usage(outcome, parsed)
 
     def cancellation(self, ctx: ProbeContext) -> StepOutcome:
         return StepOutcome("skip", "api runner: per request timeout enforced by the harness")

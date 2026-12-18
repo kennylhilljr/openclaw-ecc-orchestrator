@@ -64,7 +64,9 @@ _DETAIL_LIMIT = 500
 STEP_WATCHDOG_FACTOR = 1.5
 # The cancellation step may retry an inconclusive run, each bounded by the
 # step timeout while waiting for the first stream event.
-STEP_WATCHDOG_FACTORS = {"cancellation_timeout": CANCEL_ATTEMPTS + 0.5}
+# The review step may post, wait up to a third of the step timeout for a
+# Retry-After, and post again.
+STEP_WATCHDOG_FACTORS = {"cancellation_timeout": CANCEL_ATTEMPTS + 0.5, "review": 2.5}
 
 
 def get_adapter(name: str):
