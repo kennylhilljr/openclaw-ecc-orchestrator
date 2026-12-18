@@ -14,7 +14,7 @@ import os
 from typing import Any
 
 from ..handoffs.redaction import looks_secret_name
-from ..process.supervisor import RUNNER_TMPDIR_TOKEN, fill_runner_tmpdir
+from ..process.supervisor import RUNNER_TMPDIR_TOKEN, fill_runner_tmpdir, wants_runner_tmpdir
 from .base import CancelResult, CommandResult, ProbeContext, StepOutcome
 from .registry import MIN_CLI_VERSIONS, get_profile, older_than, version_text
 
@@ -248,7 +248,7 @@ class CliAdapter:
             if before.returncode == 0 and not before.timed_out:
                 return StepOutcome("fail", "exercise setup error: the test already passes")
             argv = self.build_invocation(EXERCISE_PROMPT, ctx.model, cwd=workdir, writable=True)
-            if any(RUNNER_TMPDIR_TOKEN in a for a in argv):
+            if wants_runner_tmpdir(argv):
                 # The supervisor fills this for unit runs; the probe uses its own
                 # disposable folder, removed with the others.
                 tmpdir = ctx.make_workdir()

@@ -252,9 +252,11 @@ class CodexProbeTests(unittest.TestCase):
         self.assertEqual(argv[-1], "fix `tests` | tee")
         self.assertEqual(argv[argv.index("-C") + 1], "repo")
         self.assertEqual(argv[argv.index("--sandbox") + 1], "workspace-write")
-        ro = adapter.build_invocation("x", model=None)
+        ro = adapter.build_invocation("x", model="std")
         self.assertEqual(ro[ro.index("--sandbox") + 1], "read-only")
-        self.assertNotIn("-m", ro)
+        self.assertEqual(ro[ro.index("-m") + 1], "std")
+        with self.assertRaises(ValueError):  # no configured default to fall back on (#76)
+            adapter.build_invocation("x", model=None)
 
     def test_auth_failure(self):
         commands = FakeCommands(codex_rules(**{"codex login status":

@@ -31,6 +31,7 @@ import select
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -51,12 +52,59 @@ READ_CHUNK = 65536
 RUNNER_TMPDIR_TOKEN = "{ECC_RUNNER_TMPDIR}"
 
 
+def _options_end(argv):
+    """Index of the "--" that ends the options (the prompt follows), else len."""
+    return argv.index("--") if "--" in argv else len(argv)
+
+
+def wants_runner_tmpdir(argv):
+    """Whether an option (never the prompt after "--") carries the token."""
+    return any(RUNNER_TMPDIR_TOKEN in str(a) for a in argv[:_options_end(argv)])
+
+
 def fill_runner_tmpdir(argv, folder):
-    """``argv`` with ``RUNNER_TMPDIR_TOKEN`` replaced by ``folder``. A token
-    inside a double-quoted TOML string (a Codex ``-c`` value) becomes the folder
-    as an escaped string, so any path stays one valid value."""
+    """``argv`` with ``RUNNER_TMPDIR_TOKEN`` replaced by ``folder`` in the
+    options; the prompt after "--" is left as written. A token inside a
+    double-quoted TOML string (a Codex ``-c`` value) becomes the folder as an
+    escaped string, so any path stays one valid value."""
+    argv = [str(a) for a in argv]
+    cut = _options_end(argv)
     quoted = '"%s"' % RUNNER_TMPDIR_TOKEN
-    return [str(a).replace(quoted, json.dumps(folder)).replace(RUNNER_TMPDIR_TOKEN, folder) for a in argv]
+    return [a.replace(quoted, json.dumps(folder)).replace(RUNNER_TMPDIR_TOKEN, folder) for a in argv[:cut]] \
+        + argv[cut:]
+
+
+def remove_runner_tmpdir(path):
+    """Remove a runner's temporary folder, first making every folder in it
+    writable and searchable again (a runner may have locked one). Returns True
+    once the folder is gone."""
+    def unlock(func, failed, _exc):
+        parent = os.path.dirname(failed)
+        for target in (parent, failed):
+            try:
+                if os.path.isdir(target) and not os.path.islink(target):
+                    os.chmod(target, 0o700)
+            except OSError:
+                pass
+        try:
+            func(failed)
+        except OSError:
+            pass
+
+    for _ in range(2):
+        for root, dirs, _files in os.walk(path):
+            for name in dirs:
+                full = os.path.join(root, name)
+                if not os.path.islink(full):
+                    try:
+                        os.chmod(full, 0o700)
+                    except OSError:
+                        pass
+        # onexc replaced onerror in 3.12; same arguments here.
+        shutil.rmtree(path, **({"onexc": unlock} if sys.version_info >= (3, 12) else {"onerror": unlock}))
+        if not os.path.lexists(path):
+            return True
+    return False
 
 
 def make_runner_tmpdir(base=None):
@@ -511,8 +559,9 @@ class ProcessHandle:
     def _finish(self, exit_code, sig, error=None, timed_out=False, cancelled=False, escalated=False, counts=None):
         if self._done.is_set():
             return
-        if self.tmpdir:
-            shutil.rmtree(self.tmpdir, ignore_errors=True)
+        tmpdir_left = None
+        if self.tmpdir and not remove_runner_tmpdir(self.tmpdir):
+            tmpdir_left = self.tmpdir
         ended = self.clock()
         hung = self._hung is not None and cancelled
         result = {
@@ -538,6 +587,9 @@ class ProcessHandle:
         }
         if timed_out:
             result["exit_code"] = None
+        if tmpdir_left:
+            # Reported, not fatal: the run's own outcome stands.
+            result["tmpdir_left"] = tmpdir_left
         if self.status_path:
             try:
                 atomic_write_json(self.status_path, result)
@@ -602,7 +654,7 @@ class Supervisor:
         for value in (extra_env or {}).values():
             redactor.add_secret(str(value))
         tmpdir = None
-        if any(RUNNER_TMPDIR_TOKEN in a for a in argv):
+        if wants_runner_tmpdir(argv):
             tmpdir = make_runner_tmpdir()
             argv = fill_runner_tmpdir(argv, tmpdir)
         handle = ProcessHandle(argv, cwd, env, redactor, on_line, log_path, status_path, timeout,
