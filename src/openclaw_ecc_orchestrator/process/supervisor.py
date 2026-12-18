@@ -14,6 +14,10 @@
 - cooperative cancel: SIGTERM to the group, SIGKILL after grace
 - leftover group members are killed when the main child exits, so a
   lingering grandchild can neither leak nor hold the pipes open
+- on cancel and timeout, descendants that moved to a process group of their
+  own (a Codex tool command) are signalled too, before the group: a CLI that
+  exits on SIGTERM without reaping them would otherwise orphan them (issue
+  #82); they are tracked by pid and start time so a reused pid is never hit
 - exit detection: ``os.waitid(WNOWAIT)`` where available, else kqueue
   EVFILT_PROC/NOTE_EXIT (darwin, BSD), else ``Popen.poll()``; a failing
   monitor thread kills the group and records an error, so ``wait()`` always
@@ -42,6 +46,7 @@ from . import health as H
 from .redact import Redactor, StreamRedactor, looks_secret_name, redact_argv
 
 DEFAULT_ENV_ALLOW = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR")
+PS_TIMEOUT = 2.0
 MAX_LINE = 65536
 READ_CHUNK = 65536
 # Placeholder for a per-attempt temporary folder. Codex writable runs exclude
@@ -110,6 +115,50 @@ def make_runner_tmpdir(base=None):
     """A fresh private (0700) folder for one runner process, as a real path:
     the Codex sandbox compares resolved paths (macOS /var is /private/var)."""
     return os.path.realpath(tempfile.mkdtemp(prefix="ecc-runner-", dir=base))
+
+
+def process_table(runner=None):
+    """``{pid: (ppid, pgid, start)}`` for every live process, from
+    ``ps -A -o pid= -o ppid= -o pgid= -o stat= -o lstart=`` under the C
+    locale (macOS, the BSDs and Linux procps); zombies are left out. Returns
+    None when ``ps`` cannot be run or fails."""
+    runner = runner or subprocess.run
+    env = {"LC_ALL": "C", "PATH": os.environ.get("PATH", "/bin:/usr/bin")}
+    argv = ["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "stat=", "-o", "lstart="]
+    try:
+        proc = runner(argv, capture_output=True, text=True, timeout=PS_TIMEOUT, env=env,
+                      stdin=subprocess.DEVNULL, check=False)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if proc.returncode != 0:
+        return None
+    table = {}
+    for line in (proc.stdout or "").splitlines():
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        try:
+            pid, ppid, pgid = int(parts[0]), int(parts[1]), int(parts[2])
+        except ValueError:
+            continue
+        if parts[3].startswith(("Z", "X")):
+            continue
+        table[pid] = (ppid, pgid, " ".join(parts[4:]))
+    return table
+
+
+def descendants(table, roots):
+    """Pids in ``table`` below any of ``roots`` (the roots excluded)."""
+    children = {}
+    for pid, (ppid, _pgid, _start) in table.items():
+        children.setdefault(ppid, []).append(pid)
+    found, todo = set(), list(roots)
+    while todo:
+        for child in children.get(todo.pop(), ()):
+            if child not in found and child not in roots:
+                found.add(child)
+                todo.append(child)
+    return found
 
 
 def pid_gone(pid):
@@ -258,6 +307,10 @@ class ProcessHandle:
         self._health_errors = 0
         self._hung = None
         self.tmpdir = None  # the RUNNER_TMPDIR_TOKEN folder, removed in _finish
+        self._strays = {}  # pid -> ps start time of descendants outside our group
+        self._strays_signalled = 0
+        self._strays_unchecked = False  # a needed ``ps`` read failed
+        self._process_table = process_table  # replaced in tests
 
     # == lifecycle ==
     def _start(self):
@@ -380,6 +433,34 @@ class ProcessHandle:
         except (ProcessLookupError, PermissionError):
             pass
 
+    def _signal_strays(self, sig):
+        """Signal the descendants that left our process group (issue #82).
+
+        Each call rereads the process table, adds the current descendants of
+        the main child that sit outside its group and everything now below a
+        tracked stray (it may have forked, or been reparented once the main
+        child exited), then signals every tracked pid whose start time still
+        matches. Best effort: a failing ``ps`` signals nothing new."""
+        table = self._process_table()
+        if table is None:
+            self._strays_unchecked = True
+            return
+        for pid in list(self._strays):
+            entry = table.get(pid)
+            if entry is None or entry[2] != self._strays[pid]:
+                del self._strays[pid]
+        found = {pid for pid in descendants(table, {self.pid}) if table[pid][1] != self.pid}
+        found |= descendants(table, set(self._strays))
+        for pid in found:
+            if table[pid][1] != self.pid:
+                self._strays.setdefault(pid, table[pid][2])
+        for pid in list(self._strays):
+            try:
+                os.kill(pid, sig)
+            except (ProcessLookupError, PermissionError):
+                del self._strays[pid]
+        self._strays_signalled = max(self._strays_signalled, len(self._strays))
+
     def _reader(self, stream, name, q):
         """Read in chunks so bytes are counted as they arrive, even without a
         newline (progress bars); split into lines of at most MAX_LINE bytes."""
@@ -438,6 +519,11 @@ class ProcessHandle:
             if self._done.is_set():
                 return
             self._signal_group(signal.SIGKILL)
+            if self._strays:
+                try:
+                    self._signal_strays(signal.SIGKILL)
+                except Exception:  # noqa: BLE001 - the result must still be recorded
+                    self._strays_unchecked = True
             returncode = None
             try:
                 returncode = self._proc.wait(timeout=max(self.grace, 1.0))
@@ -508,6 +594,9 @@ class ProcessHandle:
                 if exited and not group_reaped:
                     # The main child is a zombie, so its pgid cannot be reused yet.
                     self._signal_group(signal.SIGKILL)
+                    if kill_at is not None:
+                        # Cancelled or timed out: strays found then must not outlive it.
+                        self._signal_strays(signal.SIGKILL)
                     group_reaped = True
                     exited_at = now
                 if exited and (open_streams == 0 or now - exited_at > 2.0):
@@ -519,10 +608,14 @@ class ProcessHandle:
                         elif deadline is not None and now >= deadline:
                             timed_out = True
                         if cancelled or timed_out:
+                            # Strays first: once the CLI exits they are reparented
+                            # away and no longer show up as its descendants.
+                            self._signal_strays(signal.SIGTERM)
                             self._signal_group(signal.SIGTERM)
                             kill_at = now + self.grace
                     elif now >= kill_at and not escalated:
                         escalated = True
+                        self._signal_strays(signal.SIGKILL)
                         self._signal_group(signal.SIGKILL)
             returncode = self._proc.wait()
             # Drain anything still buffered.
@@ -577,6 +670,8 @@ class ProcessHandle:
             "cancelled": cancelled,
             "cancel_reason": self._cancel_reason if cancelled else None,
             "escalated_to_kill": escalated,
+            "strays_signalled": self._strays_signalled,
+            "strays_unchecked": self._strays_unchecked,
             "error": self.redactor.redact(error) if error else error,
             "log_path": self.log_path,
             "lines": counts or {"stdout": 0, "stderr": 0},

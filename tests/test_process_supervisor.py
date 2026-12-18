@@ -215,6 +215,126 @@ class SupervisorTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertTrue(pid_gone(gc_pid))
 
+    def _start_with_stray(self, stray_code, parent_on_term, **start):
+        """A parent that starts ``stray_code`` in a session (process group) of
+        its own, like Codex 0.169.1 runs a tool command, and handles SIGTERM
+        with ``parent_on_term``."""
+        stray_file = os.path.join(self.tmp, "stray.pid")
+        code = (
+            "import signal, subprocess, sys, time\n"
+            f"p = subprocess.Popen([sys.executable, '-c', {stray_code!r}], start_new_session=True)\n"
+            f"open({stray_file!r}, 'w').write(str(p.pid))\n"
+            f"signal.signal(signal.SIGTERM, {parent_on_term})\n"
+            "time.sleep(60)\n"
+        )
+        handle = self.sup.start([PY, "-c", code], cwd=self.tmp, **start)
+        stray = int(wait_for_file(stray_file))
+        self.addCleanup(self._kill_quietly, stray)
+        return handle, stray
+
+    @staticmethod
+    def _kill_quietly(pid):
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+
+    def _assert_gone(self, pid):
+        deadline = time.monotonic() + 5
+        while not pid_gone(pid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(pid_gone(pid), "stray process outlived the attempt")
+
+    def test_cancel_kills_a_descendant_in_its_own_process_group(self):
+        # Issue #82: the CLI exits on SIGTERM without reaping its tool command.
+        handle, stray = self._start_with_stray("import time; time.sleep(60)", "lambda *a: sys.exit(0)")
+        handle.cancel()
+        res = handle.wait(10)
+        self.assertTrue(res["cancelled"])
+        self.assertGreaterEqual(res["strays_signalled"], 1)
+        self.assertFalse(res["strays_unchecked"])
+        self._assert_gone(stray)
+
+    def test_timeout_kills_a_descendant_in_its_own_process_group(self):
+        handle, stray = self._start_with_stray("import time; time.sleep(60)", "lambda *a: sys.exit(0)",
+                                               timeout=3)
+        res = handle.wait(10)
+        self.assertTrue(res["timed_out"])
+        self._assert_gone(stray)
+
+    def test_stray_that_ignores_sigterm_is_killed_when_the_cli_exits(self):
+        handle, stray = self._start_with_stray(
+            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)",
+            "lambda *a: sys.exit(0)")
+        handle.cancel()
+        res = handle.wait(10)
+        self.assertFalse(res["escalated_to_kill"])
+        self._assert_gone(stray)
+
+    def test_stray_is_killed_on_escalation(self):
+        handle, stray = self._start_with_stray(
+            "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)",
+            "signal.SIG_IGN")
+        handle.cancel()
+        res = handle.wait(10)
+        self.assertTrue(res["escalated_to_kill"])
+        self._assert_gone(stray)
+
+    def test_a_stray_forked_after_the_first_signal_is_followed(self):
+        # The stray starts its own child when it gets SIGTERM; that child is
+        # still signalled on escalation (the CLI ignores SIGTERM here).
+        child_file = os.path.join(self.tmp, "late.pid")
+        stray_code = (
+            "import signal, subprocess, sys, time\n"
+            "def term(*a):\n"
+            "    p = subprocess.Popen([sys.executable, '-c', 'import signal, time; "
+            "signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'])\n"
+            f"    open({child_file!r}, 'w').write(str(p.pid))\n"
+            "signal.signal(signal.SIGTERM, term)\n"
+            "while True: time.sleep(0.1)\n"
+        )
+        handle, stray = self._start_with_stray(stray_code, "signal.SIG_IGN")
+        handle.cancel()
+        handle.wait(10)
+        late = int(wait_for_file(child_file))
+        self.addCleanup(self._kill_quietly, late)
+        self._assert_gone(stray)
+        self._assert_gone(late)
+
+    def test_signal_strays_skips_a_reused_pid_and_survives_ps_failure(self):
+        handle = self.sup.start([PY, "-c", "pass"], cwd=self.tmp)
+        handle.wait(10)
+        me = handle.pid
+        tables = iter([
+            {me: (1, me, "t0"), 900001: (me, 900001, "a"), 900002: (me, me, "b")},
+            {900001: (1, 900001, "reused")},
+            None,
+        ])
+        handle._process_table = lambda: next(tables)
+        killed = []
+        with mock.patch.object(supervisor_module.os, "kill", lambda pid, sig: killed.append((pid, sig))):
+            handle._signal_strays(15)  # 900002 shares the group: left to killpg
+            self.assertEqual(killed, [(900001, 15)])
+            killed.clear()
+            handle._signal_strays(9)  # same pid, new start time: another process
+            self.assertEqual(killed, [])
+            self.assertFalse(handle._strays_unchecked)
+            handle._signal_strays(9)  # ps failed: nothing signalled, no error
+            self.assertEqual(killed, [])
+            self.assertTrue(handle._strays_unchecked)
+
+    def test_process_table_parses_ps_and_skips_zombies(self):
+        out = ("    1     0     1 Ss   Tue Dec 15 21:09:15 2026\n"
+               "  200     1   200 S    Tue Dec 15 21:10:00 2026\n"
+               "  201   200   201 Z    Tue Dec 15 21:10:01 2026\n"
+               "  202   200   200 R+   Tue Dec 15 21:10:02 2026\n")
+        fake = lambda *a, **k: mock.Mock(returncode=0, stdout=out)
+        table = supervisor_module.process_table(runner=fake)
+        self.assertEqual(sorted(table), [1, 200, 202])
+        self.assertEqual(table[202], (200, 200, "Tue Dec 15 21:10:02 2026"))
+        self.assertEqual(supervisor_module.descendants(table, {1}), {200, 202})
+        self.assertIsNone(supervisor_module.process_table(runner=lambda *a, **k: mock.Mock(returncode=1, stdout="")))
+
     def test_lingering_grandchild_does_not_hang_wait(self):
         gc_file = os.path.join(self.tmp, "gc2.pid")
         code = (
