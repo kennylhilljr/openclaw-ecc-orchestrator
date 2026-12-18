@@ -15,6 +15,7 @@ from openclaw_ecc_orchestrator.handoffs import redaction
 from openclaw_ecc_orchestrator.runners import base, discovery, probes
 from openclaw_ecc_orchestrator.runners.base import ProbeContext
 from openclaw_ecc_orchestrator.runners.discovery import HttpResponse
+from tests.test_runners_probes import GOOD_VERDICT, is_review
 
 NOW = 1_790_000_000.0
 # High entropy, mixed case and digits: looks like an opaque signature or cursor.
@@ -112,8 +113,9 @@ class UsageNumberRedactionTests(unittest.TestCase):
 class GeminiProbeTests(unittest.TestCase):
     def test_thought_signature_does_not_fail_certification(self):
         def post(url, headers, body, timeout):
+            reply = GOOD_VERDICT if is_review(body) else "OK"
             return HttpResponse(200, json.dumps({
-                "candidates": [{"content": {"parts": [{"text": "OK", "thoughtSignature": BLOB}]}}],
+                "candidates": [{"content": {"parts": [{"text": reply, "thoughtSignature": BLOB}]}}],
                 "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 1},
                 "modelVersion": "gemini-flash-next", "responseId": BLOB}))
         record = probes.probe_runner("gemini", ProbeContext(
@@ -170,10 +172,12 @@ class ReasoningModelBudgetTests(unittest.TestCase):
         seen = {}
 
         def post(url, headers, body, timeout):
-            seen["body"] = body
+            if not is_review(body):
+                seen["body"] = body
+            reply = GOOD_VERDICT if is_review(body) else "OK"
             return HttpResponse(200, json.dumps({
                 "model": "openai/gpt-oss-20b",
-                "choices": [{"message": {"content": "OK", "reasoning": "short"},
+                "choices": [{"message": {"content": reply, "reasoning": "short"},
                              "finish_reason": "stop"}],
                 "usage": {"prompt_tokens": 81, "completion_tokens": 40}}))
         record = self._groq(post)

@@ -11,8 +11,8 @@ from openclaw_ecc_orchestrator.runners import certify
 from openclaw_ecc_orchestrator.runners.base import CancelResult, CommandResult
 from openclaw_ecc_orchestrator.runners.discovery import HttpResponse
 from openclaw_ecc_orchestrator.runners.registry import RetiredRunnerError
-from tests.test_runners_probes import (CLAUDE_JSON, CODEX_JSONL, FakeCommands, claude_rules,
-                                       codex_rules, ok)
+from tests.test_runners_probes import (CLAUDE_JSON, CODEX_JSONL, GOOD_VERDICT, FakeCommands,
+                                       claude_rules, codex_rules, is_review, ok)
 
 NOW = 1_790_000_000.0
 GROQ_KEY = "gsk_" + "Qa1Ws2Ed3Rf4Tg5Yh6Uj7Ik8Ol9Pz0Xc"
@@ -38,8 +38,9 @@ def groq_catalog(url, headers, timeout):
 
 
 def chat_ok(url, headers, body, timeout):
+    reply = GOOD_VERDICT if is_review(body) else "OK"
     return HttpResponse(200, json.dumps({
-        "model": body["model"], "choices": [{"message": {"content": "OK"}}],
+        "model": body["model"], "choices": [{"message": {"content": reply}}],
         "usage": {"prompt_tokens": 9, "completion_tokens": 1}}))
 
 

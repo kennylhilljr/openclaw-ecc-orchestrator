@@ -318,7 +318,9 @@ def default_http_post(url: str, headers: Mapping[str, str], body: dict,
                                     context=tls_context()) as resp:
             return HttpResponse(resp.status, resp.read(_MAX_CAPTURE).decode("utf-8", "replace"))
     except urllib.error.HTTPError as exc:
-        return HttpResponse(exc.code, error_body(exc))
+        retry = exc.headers.get("Retry-After") if exc.headers is not None else None
+        return HttpResponse(exc.code, error_body(exc),
+                            {"Retry-After": retry} if retry is not None else None)
 
 
 @dataclass
@@ -345,6 +347,8 @@ class ProbeContext:
     on_step: Callable[[str, str], None] | None = None
     # When a list, the probe appends every piece of runner output, redacted.
     transcript: list | None = None
+    # Waits between retries (the review check honors a short Retry-After).
+    sleep: Callable[[float], None] = time.sleep
 
 
 @dataclass

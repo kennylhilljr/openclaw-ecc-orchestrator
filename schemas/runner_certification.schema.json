@@ -26,7 +26,8 @@
               "repo_exercise",
               "cancellation_timeout",
               "log_inspection",
-              "metadata_capture"
+              "metadata_capture",
+              "review"
             ],
             "type": "string"
           },

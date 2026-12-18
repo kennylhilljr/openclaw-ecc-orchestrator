@@ -17,6 +17,7 @@ from ..handoffs.redaction import looks_secret_name
 from ..process.supervisor import RUNNER_TMPDIR_TOKEN, fill_runner_tmpdir, unlock_tree, wants_runner_tmpdir
 from .base import CancelResult, CommandResult, ProbeContext, StepOutcome
 from .registry import MIN_CLI_VERSIONS, get_profile, older_than, version_text
+from .review_probe import REVIEW_PROMPT, judge, with_usage
 
 PROBE_PROMPT = "Reply with the single word OK and nothing else."
 EXERCISE_PROMPT = (
@@ -220,6 +221,22 @@ class CliAdapter:
                     "input_tokens": parsed.get("input_tokens"),
                     "output_tokens": parsed.get("output_tokens")}
         return StepOutcome("pass", "inference ok", parsed["text"][:200], metadata)
+
+    def review(self, ctx: ProbeContext) -> StepOutcome:
+        """Planted-defect review (``review_probe``): read only, in an empty
+        disposable directory; the probe judges the JSON verdict itself."""
+        workdir = ctx.make_workdir()
+        try:
+            result = ctx.run_command(self.build_invocation(REVIEW_PROMPT, ctx.model, cwd=workdir),
+                                     ctx.step_timeout, workdir)
+        finally:
+            ctx.cleanup_workdir(workdir)
+        failed = self._run_failed(result, "review")
+        if failed:
+            return failed
+        parsed = self.parse_output(result.stdout)
+        outcome = judge(parsed.get("text") or "")
+        return with_usage(outcome, parsed)
 
     def repo_exercise(self, ctx: ProbeContext) -> StepOutcome:
         """Disposable repo with one failing unittest: the agent must read, fix,

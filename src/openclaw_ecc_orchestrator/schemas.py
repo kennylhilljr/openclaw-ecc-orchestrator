@@ -47,6 +47,10 @@ CERTIFICATION_STATUSES = ("certified", "failed", "not_configured", "retired")
 CHECK_STATUSES = ("pass", "fail", "skip")
 CERTIFICATION_CHECKS = ("installed", "authentication", "live_inference", "repo_exercise",
                         "cancellation_timeout", "log_inspection", "metadata_capture")
+# Checks a record may carry but a certified record need not: records written
+# before the check existed stay valid until they expire.
+OPTIONAL_CERTIFICATION_CHECKS = ("review",)
+ALL_CERTIFICATION_CHECKS = CERTIFICATION_CHECKS + OPTIONAL_CERTIFICATION_CHECKS
 USAGE_KINDS = ("implementation", "repair", "review", "probe")
 RUNNER_KINDS = ("coding_cli", "api")
 
@@ -180,7 +184,7 @@ DOCUMENT_SPECS: dict[str, dict] = {
         "optional": ["family", "kind", "expires_at", "notes", "usage"],
         "nested_required": {"checks[]": ["name", "status", "reason"]},
         "enums": {"status": list(CERTIFICATION_STATUSES), "kind": list(RUNNER_KINDS),
-                  "checks[].name": list(CERTIFICATION_CHECKS),
+                  "checks[].name": list(ALL_CERTIFICATION_CHECKS),
                   "checks[].status": list(CHECK_STATUSES)},
     },
 }
@@ -797,7 +801,7 @@ def validate_certification_record(doc: Any) -> ValidationReport:
             report.error("checks must be a list")
             checks = []
         for index, check in enumerate(checks):
-            if not (isinstance(check, dict) and check.get("name") in CERTIFICATION_CHECKS
+            if not (isinstance(check, dict) and check.get("name") in ALL_CERTIFICATION_CHECKS
                     and check.get("status") in CHECK_STATUSES
                     and isinstance(check.get("reason"), str)):
                 report.error("checks[%d] must have a known name, status and reason" % index)
@@ -1382,7 +1386,7 @@ def _runner_certification_schema() -> dict:
                     "type": "object",
                     "required": _spec_list('runner_certification', "nested_required", 'checks[]'),
                     "properties": {
-                        "name": {"type": "string", "enum": list(CERTIFICATION_CHECKS)},
+                        "name": {"type": "string", "enum": list(ALL_CERTIFICATION_CHECKS)},
                         "status": {"type": "string", "enum": list(CHECK_STATUSES)},
                         "reason": {"type": "string"},
                         "duration_seconds": {"type": "number", "minimum": 0},
