@@ -14,7 +14,7 @@ import os
 from typing import Any
 
 from ..handoffs.redaction import looks_secret_name
-from ..process.supervisor import RUNNER_TMPDIR_TOKEN, fill_runner_tmpdir, wants_runner_tmpdir
+from ..process.supervisor import RUNNER_TMPDIR_TOKEN, fill_runner_tmpdir, unlock_tree, wants_runner_tmpdir
 from .base import CancelResult, CommandResult, ProbeContext, StepOutcome
 from .registry import MIN_CLI_VERSIONS, get_profile, older_than, version_text
 
@@ -291,6 +291,7 @@ class CliAdapter:
         finally:
             ctx.cleanup_workdir(workdir)
             for path in extra_dirs:
+                unlock_tree(path)  # the agent may have locked part of its TMPDIR
                 ctx.cleanup_workdir(path)
 
     def cancellation(self, ctx: ProbeContext) -> StepOutcome:

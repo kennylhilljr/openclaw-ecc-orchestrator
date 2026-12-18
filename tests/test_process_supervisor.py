@@ -78,10 +78,20 @@ class SupervisorTests(unittest.TestCase):
         self.assertFalse(os.path.exists(lines[-1]))
         self.assertNotIn("tmpdir_left", res)
 
+    def test_a_locked_tmpdir_itself_is_still_removed(self):
+        code = "import os, sys; os.makedirs(os.path.join(sys.argv[1], 'a')); os.chmod(sys.argv[1], 0); print(sys.argv[1])"
+        lines = []
+        res = self.sup.run([PY, "-c", code, RUNNER_TMPDIR_TOKEN], cwd=self.tmp, on_line=lambda s, l: lines.append(l))
+        self.assertEqual(res["exit_code"], 0, res)
+        self.assertIsNone(res["error"])
+        self.assertFalse(os.path.exists(lines[-1]))
+
     def test_a_folder_that_cannot_be_removed_is_reported(self):
         with mock.patch.object(supervisor_module, "remove_runner_tmpdir", return_value=False):
-            res = self.sup.run([PY, "-c", "pass", RUNNER_TMPDIR_TOKEN], cwd=self.tmp)
+            res = self.sup.run([PY, "-c", "pass", RUNNER_TMPDIR_TOKEN], cwd=self.tmp, log_path=self.log)
         self.assertEqual(res["exit_code"], 0)
+        with open(self.log) as fh:
+            self.assertIn("could not remove the runner temporary folder " + res["tmpdir_left"], fh.read())
         self.assertTrue(res["tmpdir_left"].startswith(os.path.realpath(tempfile.gettempdir())))
         self.assertTrue(remove_runner_tmpdir(res["tmpdir_left"]))
 

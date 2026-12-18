@@ -31,7 +31,6 @@ import select
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import threading
 import time
@@ -74,34 +73,34 @@ def fill_runner_tmpdir(argv, folder):
         + argv[cut:]
 
 
-def remove_runner_tmpdir(path):
-    """Remove a runner's temporary folder, first making every folder in it
-    writable and searchable again (a runner may have locked one). Returns True
-    once the folder is gone."""
-    def unlock(func, failed, _exc):
-        parent = os.path.dirname(failed)
-        for target in (parent, failed):
-            try:
-                if os.path.isdir(target) and not os.path.islink(target):
-                    os.chmod(target, 0o700)
-            except OSError:
-                pass
-        try:
-            func(failed)
-        except OSError:
-            pass
+def unlock_tree(path):
+    """Make ``path`` and every folder under it (symlinks never followed)
+    readable, writable and searchable by the owner again; a runner may have
+    locked one. Missing paths are ignored."""
+    if not os.path.isdir(path) or os.path.islink(path):
+        return
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
+    for root, dirs, _files in os.walk(path):
+        for name in dirs:
+            full = os.path.join(root, name)
+            if not os.path.islink(full):
+                try:
+                    os.chmod(full, 0o700)
+                except OSError:
+                    pass
 
-    for _ in range(2):
-        for root, dirs, _files in os.walk(path):
-            for name in dirs:
-                full = os.path.join(root, name)
-                if not os.path.islink(full):
-                    try:
-                        os.chmod(full, 0o700)
-                    except OSError:
-                        pass
-        # onexc replaced onerror in 3.12; same arguments here.
-        shutil.rmtree(path, **({"onexc": unlock} if sys.version_info >= (3, 12) else {"onerror": unlock}))
+
+def remove_runner_tmpdir(path):
+    """Remove a runner's temporary folder, unlocking it first. Returns True
+    once the folder is gone."""
+    for _ in range(3):
+        # Each pass unlocks what the walk can now reach (a folder locked with
+        # mode 0 hides its own children until it is unlocked).
+        unlock_tree(path)
+        shutil.rmtree(path, ignore_errors=True)
         if not os.path.lexists(path):
             return True
     return False
@@ -588,8 +587,15 @@ class ProcessHandle:
         if timed_out:
             result["exit_code"] = None
         if tmpdir_left:
-            # Reported, not fatal: the run's own outcome stands.
+            # Reported in the result, status.json and the log, not fatal: the
+            # run's own outcome stands.
             result["tmpdir_left"] = tmpdir_left
+            if self.log_path:
+                try:
+                    with open(self.log_path, "a", encoding="utf-8") as log:
+                        log.write(f"[supervisor] could not remove the runner temporary folder {tmpdir_left}\n")
+                except OSError:
+                    pass
         if self.status_path:
             try:
                 atomic_write_json(self.status_path, result)
