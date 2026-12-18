@@ -374,11 +374,15 @@ def _command_paths(command):
     return tuple(dict.fromkeys(paths))
 
 
-def lint_plan(plan, *, target_paths=(), policy=None):
+def lint_plan(plan, *, target_paths=(), policy=None, spec_ids=None):
     """Return stable sorted findings and their canonical SHA-256 digest.
 
     ``target_paths`` must be the repository-relative paths from the pinned
     target commit, not the caller's working tree.
+
+    ``spec_ids`` is an optional collection of requirement ids the project spec
+    defines. When given, every ``spec_refs`` entry of a unit must be in it
+    (``spec.ref_unresolved``); when None, ``spec_refs`` is not checked.
     """
     target_paths = tuple(sorted({normalize(path) for path in target_paths if path}))
     policy = policy or {}
@@ -501,6 +505,17 @@ def lint_plan(plan, *, target_paths=(), policy=None):
                             f"acceptance command path {path!r} is neither in scope nor in the target tree",
                             unit_ids=[uid],
                             paths=[path],
+                        )
+                    )
+
+        if spec_ids is not None:
+            for ref in unit.get("spec_refs") or []:
+                if isinstance(ref, str) and ref not in spec_ids:
+                    findings.append(
+                        _finding(
+                            "spec.ref_unresolved",
+                            f"spec_refs entry {ref!r} is not defined in the spec",
+                            unit_ids=[uid],
                         )
                     )
 

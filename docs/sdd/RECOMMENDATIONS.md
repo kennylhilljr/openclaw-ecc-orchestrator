@@ -23,7 +23,7 @@ offline, deterministic and runs in lint or test, not in dispatch, routing or mer
 | R-01 | Give requirements stable ids and a status, and lint them. | The infra specs have no requirement ids, no per-requirement acceptance, no spec-to-test link (`MIGRATION_SPEC.md`, section 16 is prose). | spec_lint | done |
 | R-02 | Check that every implemented requirement's test anchor exists. | Nothing ties a spec statement to a test today. | spec_lint | done |
 | R-03 | Check that every planned requirement names a real plan unit. | Same gap on the planning side. | spec_lint | done |
-| R-04 | Let work units cite the requirements they implement, as an optional field. | Work unit acceptance is a list of commands only (`schemas.py`, `DOCUMENT_SPECS["work_unit"]`). | ORC-01 | planned |
+| R-04 | Let work units cite the requirements they implement, as an optional field. | Work unit acceptance is a list of commands only (`schemas.py`, `DOCUMENT_SPECS["work_unit"]`). | ORC-01 | done |
 | R-05 | Add spec, PRD and test plan templates with REQ and AT ids. | `kit/.orchestration` references `{{SPEC}}`, `{{PRD}}`, `{{TEST_PLAN}}` and ships none of them. | ECC-02 | planned |
 | R-06 | Add a requirement to test coverage check that fails CI on orphans. | `review-change` checks acceptance test ids by hand only. | ECC-03 | planned |
 | R-07 | Number the definition of done and invariants in `MIGRATION_SPEC.md`, and give each TODO item an id with Spec and Issue fields. | `TODO.md` items carry no ids; progress is free text. | INF-02 | planned |

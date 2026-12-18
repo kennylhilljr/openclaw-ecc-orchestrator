@@ -34,7 +34,10 @@
         "minutes": 45,
         "maximum_cost_usd": 2.0
       },
-      "rollback": "Revert the commit; the change is additive."
+      "rollback": "Revert the commit; the change is additive.",
+      "spec_refs": [
+        "REQ-ECC-001"
+      ]
     },
     {
       "schema_version": "1.0",
@@ -76,6 +79,9 @@
       "rollback": "Revert the commit; the change is additive.",
       "traits": [
         "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-ECC-002"
       ]
     },
     {
@@ -112,7 +118,10 @@
         "minutes": 40,
         "maximum_cost_usd": 1.5
       },
-      "rollback": "Revert the commit; the change is additive."
+      "rollback": "Revert the commit; the change is additive.",
+      "spec_refs": [
+        "REQ-ECC-003"
+      ]
     },
     {
       "schema_version": "1.0",
@@ -149,6 +158,9 @@
       "rollback": "Revert the commit; the change is additive.",
       "traits": [
         "concurrency"
+      ],
+      "spec_refs": [
+        "REQ-ECC-004"
       ]
     },
     {
@@ -187,7 +199,10 @@
         "minutes": 45,
         "maximum_cost_usd": 2.0
       },
-      "rollback": "Revert the commit; the change is additive."
+      "rollback": "Revert the commit; the change is additive.",
+      "spec_refs": [
+        "REQ-ECC-005"
+      ]
     },
     {
       "schema_version": "1.0",
@@ -222,7 +237,10 @@
         "minutes": 30,
         "maximum_cost_usd": 1.0
       },
-      "rollback": "Revert the commit; the change is additive."
+      "rollback": "Revert the commit; the change is additive.",
+      "spec_refs": [
+        "REQ-ECC-006"
+      ]
     },
     {
       "schema_version": "1.0",
@@ -262,6 +280,9 @@
       "rollback": "Revert the commit; the change is additive.",
       "traits": [
         "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-ECC-007"
       ]
     },
     {
@@ -299,6 +320,9 @@
       "rollback": "Revert the commit; the change is additive.",
       "traits": [
         "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-ECC-008"
       ]
     }
   ]

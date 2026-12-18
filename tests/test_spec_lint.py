@@ -3,6 +3,7 @@
 import contextlib
 import importlib.util
 import io
+import json
 import pathlib
 import tempfile
 import unittest
@@ -125,6 +126,22 @@ class SpecLintTest(unittest.TestCase):
         self.assertTrue(spec.is_file(), "docs/sdd/SPEC.md is missing")
         _, findings = spec_lint.lint(spec.read_text(encoding="utf-8"), REPO_ROOT)
         self.assertEqual(findings, [])
+
+    def test_repository_plans_cite_only_defined_requirements(self):
+        spec_text = (REPO_ROOT / "docs" / "sdd" / "SPEC.md").read_text(encoding="utf-8")
+        reqs, _ = spec_lint.parse(spec_text)
+        defined = {r["id"] for r in reqs}
+        planned = {r["id"]: r["fields"]["Unit"] for r in reqs
+                   if r["fields"].get("Status") == ["planned"]}
+        cited = {}
+        for plan in sorted((REPO_ROOT / "docs" / "sdd" / "plans").glob("*.json")):
+            for unit in json.loads(plan.read_text(encoding="utf-8"))["units"]:
+                for ref in unit.get("spec_refs", []):
+                    self.assertIn(ref, defined, "%s cites %s" % (unit["id"], ref))
+                    cited.setdefault(ref, set()).add(unit["id"])
+        for rid, units in planned.items():
+            for unit in units:
+                self.assertIn(unit, cited.get(rid, set()), "%s does not cite %s" % (unit, rid))
 
     def test_cli_exit_codes(self):
         bad = self.tmp / "bad.md"

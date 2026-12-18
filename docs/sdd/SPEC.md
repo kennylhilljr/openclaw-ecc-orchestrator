@@ -113,6 +113,12 @@ Repo: openclaw-ecc-orchestrator
 Verify: tests/test_plan_lint_vacuous.py::VacuousLintTest.test_representative_plan_has_no_new_finding
 When a plan has no vacuous acceptance command, the plan lint shall produce the same findings as before this change.
 
+### REQ-SPEC-005 Plans and spec agree both ways
+Status: implemented
+Repo: openclaw-ecc-orchestrator
+Verify: tests/test_spec_lint.py::SpecLintTest.test_repository_plans_cite_only_defined_requirements
+The repository plans shall cite only requirements the spec defines, and every planned requirement shall be cited by the unit it names.
+
 ### REQ-TEST-001 Every test function runs under unittest
 Status: implemented
 Repo: openclaw-ecc-orchestrator
@@ -156,10 +162,22 @@ Evidence: docs/sdd/RECOMMENDATIONS.md
 The recommendations shall add automated checks and alerts only, and shall leave the approval broker and its gated commands unchanged.
 
 ### REQ-ORC-001 Work units can cite requirements
-Status: planned
+Status: implemented
 Repo: openclaw-ecc-orchestrator
-Unit: ORC-01
-Where a work unit lists spec_refs, the plan lint shall report spec.ref_unresolved for an id that the spec does not define.
+Verify: tests/test_plan_lint_spec_refs.py::SpecRefsLintTest.test_unknown_ref_is_reported_for_its_unit
+Where a work unit lists spec_refs and the plan lint is given a spec, the plan lint shall report spec.ref_unresolved for an id that the spec does not define.
+
+### REQ-ORC-002 Spec refs are optional and validated
+Status: implemented
+Repo: openclaw-ecc-orchestrator
+Verify: tests/test_plan_lint_spec_refs.py::SpecRefsSchemaTest.test_malformed_refs_are_rejected
+The work unit schema shall accept units without spec_refs, and shall reject a spec_refs entry that is not shaped like a requirement id, three parts joined by hyphens with a three digit number.
+
+### REQ-ORC-003 Plans are checked against the spec
+Status: implemented
+Repo: openclaw-ecc-orchestrator
+Verify: tests/test_plan_lint_spec_refs.py::SpecFlagScriptTest.test_script_flags_an_undefined_ref
+When scripts/plan_lint.py is given --spec, it shall exit 1 and report spec.ref_unresolved for a unit that cites an undefined requirement.
 
 ### REQ-ECC-001 One command reports drift
 Status: planned

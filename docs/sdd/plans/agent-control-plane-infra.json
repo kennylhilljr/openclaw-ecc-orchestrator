@@ -33,7 +33,10 @@
         "minutes": 60,
         "maximum_cost_usd": 2.5
       },
-      "rollback": "Revert the commit; the change is additive."
+      "rollback": "Revert the commit; the change is additive.",
+      "spec_refs": [
+        "REQ-INF-001"
+      ]
     },
     {
       "schema_version": "1.0",
@@ -72,6 +75,9 @@
       "rollback": "Revert the commit; the change is additive.",
       "traits": [
         "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-INF-002"
       ]
     },
     {
@@ -114,6 +120,9 @@
       "rollback": "Revert the commit; the change is additive.",
       "traits": [
         "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-INF-003"
       ]
     },
     {
@@ -153,6 +162,9 @@
       "rollback": "Revert the commit; the change is additive.",
       "traits": [
         "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-INF-004"
       ]
     },
     {
@@ -192,6 +204,9 @@
       "rollback": "Revert the commit; the change is additive.",
       "traits": [
         "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-INF-005"
       ]
     },
     {
@@ -231,6 +246,9 @@
       "rollback": "Revert the commit; the change is additive.",
       "traits": [
         "mechanical"
+      ],
+      "spec_refs": [
+        "REQ-INF-006"
       ]
     }
   ]

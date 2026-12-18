@@ -37,6 +37,9 @@
       "rollback": "Revert the commit; the change is additive.",
       "traits": [
         "architecture"
+      ],
+      "spec_refs": [
+        "REQ-ORC-001"
       ]
     }
   ]
