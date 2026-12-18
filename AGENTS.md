@@ -21,9 +21,9 @@ files in `docs/`.
   dependencies and its own `README.md` and Node tests.
 - `.kimi-code/` and `.harnesskit/`: local agent configuration written by the
   ECC installer and agent harnesses. They are not part of this project's code,
-  are listed in `.gitignore` and are not committed. To install the Kimi Code
-  configuration, run `npx -p ecc-universal@2.2.1 ecc-install --target kimi
-  --profile core` from the repository root.
+  are listed in `.gitignore` and are not committed. Kimi is retired
+  (2026-12-17): it is a retired provider in `schemas.py`, has no runner
+  profile or adapter, and `.kimi-code/` stays out of the repository.
 
 ## Setup
 

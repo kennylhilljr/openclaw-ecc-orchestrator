@@ -1,4 +1,4 @@
-"""HTTP API runner adapters (Gemini, Groq, OpenRouter, Kimi).
+"""HTTP API runner adapters (Gemini, Groq, OpenRouter).
 
 Keys come from environment variable names and only travel in headers. The
 model exercised is ``ctx.model``, which callers resolve from the live
@@ -22,7 +22,8 @@ from .review_probe import REVIEW_MAX_TOKENS, REVIEW_PROMPT, budget_outcome, judg
 # Output budget for the one line probe. Reasoning models (Groq's gpt-oss-20b,
 # observed 2026-10-18) spend tokens thinking before they answer; 8 tokens left
 # them with an empty reply. 512 is still a fraction of a cent. No temperature is
-# sent: kimi-k3 accepts only 1 (HTTP 400 otherwise) and a one word reply needs none.
+# sent: some reasoning models accept only 1 (HTTP 400 otherwise) and a one word
+# reply needs none.
 PROBE_MAX_TOKENS = 512
 
 class ApiAdapter:
@@ -164,11 +165,6 @@ def _retry_after(response, limit: float) -> float | None:
 class GroqAdapter(ApiAdapter):
     name = "groq"
     base_url = "https://api.groq.com/openai/v1"
-
-
-class KimiAdapter(ApiAdapter):
-    name = "kimi"
-    base_url = "https://api.moonshot.ai/v1"
 
 
 class OpenRouterAdapter(ApiAdapter):

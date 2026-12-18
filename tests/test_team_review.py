@@ -23,14 +23,13 @@ from openclaw_ecc_orchestrator.team import personas as P
 from openclaw_ecc_orchestrator.team.review import TeamStep
 from openclaw_ecc_orchestrator.team.rotation import Rotation
 
-CERTIFIED = ["codex", "claude", "gemini", "kimi", "groq"]
+CERTIFIED = ["codex", "claude", "gemini", "groq"]
 CATALOG = {"providers": {
     "gemini": {"status": "ok", "models": [{"id": "gemini-3.5-flash-lite"}]},
-    "kimi": {"status": "ok", "models": [{"id": "kimi-k3"}, {"id": "kimi-k2.7-code"}]},
     "groq": {"status": "ok", "models": [{"id": "openai/gpt-oss-20b"}]},
 }}
-PREFS = {"gemini": {"economical": ["gemini-3.5-flash-lite"], "standard": ["gemini-3.5-flash-lite"]},
-         "kimi": {"standard": ["kimi-k2.7-code"], "advanced": ["kimi-k3"]},
+PREFS = {"gemini": {"economical": ["gemini-3.5-flash-lite"], "standard": ["gemini-3.5-flash-lite"],
+                    "advanced": ["gemini-3.5-flash-lite"]},
          "groq": {"economical": ["openai/gpt-oss-20b"]}}
 ROLE_OF = {"You are the PR reviewer": "pr_reviewer", "You are the security reviewer": "security_reviewer",
            "You are the architect": "architect", "You are the designer": "designer",
@@ -86,7 +85,7 @@ class TeamBase(IntegrationBase):
     def http_post(self, url, headers, body, timeout):
         prompt = (body.get("messages") or [{}])[0].get("content") or \
             ((body.get("contents") or [{}])[0].get("parts") or [{}])[0].get("text") or ""
-        provider = "gemini" if "googleapis" in url else ("kimi" if "moonshot" in url else "groq")
+        provider = "gemini" if "googleapis" in url else "groq"
         self.calls.append((role_of(prompt), provider))
         self.prompts.append((role_of(prompt), prompt))
         if role_of(prompt) in getattr(self, "slow_roles", ()):
@@ -119,7 +118,7 @@ class TeamBase(IntegrationBase):
                              supervisor=Supervisor(base_env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"),
                                                              "HOME": self.tmp, "USER": "t"}, grace=1.0),
                              clock=self.clock, cli_override=self.cli_override, http_post=self.http_post,
-                             env={"GEMINI_API_KEY": "g-test", "MOONSHOT_API_KEY": "k-test", "GROQ_API_KEY": "q-test"})
+                             env={"GEMINI_API_KEY": "g-test", "GROQ_API_KEY": "q-test"})
 
     def unit(self):
         return self.m.load("r1")["units"]["u1"]
@@ -326,7 +325,7 @@ class RotationTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.path = os.path.join(self._tmp.name, "team", "r1.json")
-        self.cands = [{"runner": r, "model": "m", "estimated_cost_usd": 0.01, "cost_source": "catalog"} for r in ("gemini", "groq", "kimi",
+        self.cands = [{"runner": r, "model": "m", "estimated_cost_usd": 0.01, "cost_source": "catalog"} for r in ("gemini", "groq", "openrouter",
                                                                                          "codex", "claude")]
 
     def tearDown(self):
@@ -334,10 +333,10 @@ class RotationTests(unittest.TestCase):
 
     def test_at_td_18_rotation_walks_the_panel_and_persists(self):
         """AT-TD-18: each assignment takes the next eligible provider; the cursor survives a restart."""
-        panel = ["gemini", "groq", "kimi", "codex", "claude"]
+        panel = ["gemini", "groq", "openrouter", "codex", "claude"]
         rot = Rotation(self.path)
         picks = [rot.choose("pr", panel, self.cands, exclude={"codex"})[0]["runner"] for _ in range(3)]
-        self.assertEqual(picks, ["gemini", "groq", "kimi"])
+        self.assertEqual(picks, ["gemini", "groq", "openrouter"])
         again = Rotation(self.path)
         self.assertEqual(again.choose("pr", panel, self.cands, exclude={"codex"})[0]["runner"], "claude")
 
@@ -353,7 +352,7 @@ class RotationTests(unittest.TestCase):
     def test_at_td_22_share_cap(self):
         """AT-TD-22: with three or more eligible providers none exceeds the share cap."""
         rot = Rotation(self.path)
-        panel = ["gemini", "kimi", "claude"]
+        panel = ["gemini", "openrouter", "claude"]
         picks = [rot.choose("x", ["gemini"] + panel[1:], self.cands, share_cap=0.4)[0]["runner"] for _ in range(10)]
         for provider in set(picks):
             self.assertLessEqual(picks.count(provider) / len(picks), 0.4 + 1e-9, picks)
@@ -369,7 +368,7 @@ class AuthorProvidersPolicyTests(unittest.TestCase):
         authors = select_runner(1, CERTIFIED, CATALOG, pol, role="author").candidates
         self.assertEqual({c["runner"] for c in authors}, {"claude", "codex"})
         reviewers = select_runner(1, CERTIFIED, CATALOG, pol, role="review").candidates
-        self.assertIn("kimi", {c["runner"] for c in reviewers})
+        self.assertIn("gemini", {c["runner"] for c in reviewers})
         bad = make_policy(allowed_providers=["claude"], author_providers=["codex"])
         self.assertFalse(schemas.validate_repository_policy(bad).ok)
 
@@ -379,9 +378,9 @@ class ApiPersonaTests(TeamBase):
         """AT-TD-19: an API provider plays a text-only role from the evidence pack."""
         self.setup_unit(team={"merge_approval": "agents",
                               "roles": {"pr_reviewer": {"panels": {"economical": ["gemini"],
-                                                                   "standard": ["kimi"], "advanced": ["kimi"]}}}})
+                                                                   "standard": ["gemini"], "advanced": ["gemini"]}}}})
         self.ok(self.step.run("r1", "u1"))
-        self.assertIn(self.providers("pr_reviewer")[0], ("gemini", "kimi"))
+        self.assertEqual(self.providers("pr_reviewer")[0], "gemini")
         self.assertEqual(self.unit()["state"], "merged")
 
     def test_verdict_parser_rules(self):

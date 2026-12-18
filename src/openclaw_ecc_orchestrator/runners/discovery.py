@@ -49,8 +49,6 @@ PROVIDER_ENDPOINTS: dict[str, dict[str, str]] = {
              "style": "openai"},
     "openrouter": {"url": "https://openrouter.ai/api/v1/models", "env": "OPENROUTER_API_KEY",
                    "style": "openai"},
-    "kimi": {"url": "https://api.moonshot.ai/v1/models", "env": "MOONSHOT_API_KEY",
-             "style": "openai"},
     "gemini": {"url": "https://generativelanguage.googleapis.com/v1beta/models",
                "env": "GEMINI_API_KEY", "style": "gemini"},
 }

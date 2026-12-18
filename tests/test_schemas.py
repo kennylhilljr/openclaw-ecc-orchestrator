@@ -290,6 +290,23 @@ class PolicyTests(unittest.TestCase):
                 self.assertFalse(report.ok)
                 self.assertTrue(any("retired" in e for e in report.errors))
 
+    def test_retired_kimi_in_an_older_policy_warns_and_is_ignored(self):
+        """Issue #84: Kimi is retired, but a policy written before that still loads."""
+        self.assertTrue(schemas.is_retired("kimi"))
+        self.assertNotIn("kimi", schemas.KNOWN_PROVIDERS)
+        report = schemas.validate_repository_policy(policy(
+            allowed_providers=["claude", "codex", "kimi"], author_providers=["claude", "kimi"],
+            model_preferences={"kimi": {"standard": ["kimi-k2*"]}},
+            runner_costs={"kimi": {"standard": 0.03}}))
+        self.assertTrue(report.ok, report.errors)
+        self.assertEqual(len(report.warnings), 4, report.warnings)
+        self.assertTrue(all("retired" in w and "kimi" in w for w in report.warnings))
+
+    def test_policy_naming_only_retired_kimi_is_rejected(self):
+        report = schemas.validate_repository_policy(policy(allowed_providers=["kimi"]))
+        self.assertFalse(report.ok)
+        self.assertIn("allowed_providers names no active provider", report.errors)
+
     def test_unknown_provider_rejected(self):
         self.assertFalse(schemas.validate_repository_policy(
             policy(allowed_providers=["claude", "mystery"])).ok)

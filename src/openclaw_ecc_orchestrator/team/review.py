@@ -69,7 +69,7 @@ class TeamStep:
     @contextlib.contextmanager
     def _lease_kept(self, run_id):
         """Keep the run lease alive while a persona turn runs. A review turn can
-        outlast the lease (kimi-k3 took 5.5 minutes on M0-01's PR review); the
+        outlast the lease (a reasoning model took 5.5 minutes on M0-01's PR review); the
         lease then expired and the verdict could not be saved (live finding,
         rmcp-m0f). Renewed every third of the lease, and once more at the end
         so the caller can record the result."""

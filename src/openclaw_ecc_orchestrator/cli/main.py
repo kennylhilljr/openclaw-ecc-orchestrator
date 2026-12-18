@@ -247,10 +247,10 @@ def build_parser():
     p = sub.add_parser("doctor", help="local self checks")
     _common(p)
 
-    p = sub.add_parser("catalog-refresh", help="fetch the live model catalogs of the API providers (Gemini, Groq, "
-                                               "Kimi) into a snapshot; run through bin/with-keychain-secrets")
+    p = sub.add_parser("catalog-refresh", help="fetch the live model catalogs of the API providers (Gemini, "
+                                               "Groq) into a snapshot; run through bin/with-keychain-secrets")
     p.add_argument("--out", help="snapshot path (default: the configured catalog, else <state_dir>/catalog-latest.json)")
-    p.add_argument("--providers", default="gemini,groq,kimi", help="comma separated providers")
+    p.add_argument("--providers", default="gemini,groq", help="comma separated providers")
     _common(p)
 
     p = sub.add_parser("preflight", help="round trip through every certified coding runner (write, commit, "

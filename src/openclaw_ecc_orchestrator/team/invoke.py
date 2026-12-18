@@ -1,5 +1,5 @@
 """Running one persona turn on a coding CLI (Claude Code, Codex) or an API
-provider (Gemini, Kimi, Groq). Text in, text out; the caller parses the
+provider (Gemini, Groq). Text in, text out; the caller parses the
 verdict. API keys come from the environment (bin/with-keychain-secrets) and
 only travel in request headers."""
 
@@ -8,7 +8,7 @@ import os
 
 from ..runners.base import ProbeContext, default_http_post
 
-# Reasoning models (kimi-k3, gpt-oss) think before answering; on a large review
+# Reasoning models (gpt-oss and the like) think before answering; on a large review
 # pack 8192 tokens ended in an empty reply (live finding, rmcp-m0f). Billing is
 # per token produced, so a high ceiling costs nothing unless used.
 API_MAX_OUTPUT_TOKENS = 32768

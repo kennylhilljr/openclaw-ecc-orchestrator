@@ -1,6 +1,6 @@
 # Runners
 
-Runners are the harnesses that do the work: coding CLIs (Claude Code, Codex) and HTTP APIs (Gemini, Groq, OpenRouter, Kimi). Code lives in `src/openclaw_ecc_orchestrator/runners/`.
+Runners are the harnesses that do the work: coding CLIs (Claude Code, Codex) and HTTP APIs (Gemini, Groq, OpenRouter). Kimi is retired. Code lives in `src/openclaw_ecc_orchestrator/runners/`.
 
 **Option names in this document.** As in [cli.md](cli.md), long command line options are written without their two leading hyphens: the Claude option shown as `output-format stream-json` is typed with the usual long option prefix, and so is every certification option below. Short options such as `-p`, `-m` and `-c` are shown as typed.
 
@@ -12,7 +12,7 @@ Runners are the harnesses that do the work: coding CLIs (Claude Code, Codex) and
 | `discovery.py` | Live model catalogs, capability class mapping, snapshots and staleness |
 | `base.py` | Command runner, event triggered cancel runner, HTTP poster, probe context, probe step bound |
 | `cli_adapters.py` | Claude and Codex argument builders and output parsers |
-| `api_adapters.py` | Gemini, Groq, OpenRouter and Kimi HTTP adapters |
+| `api_adapters.py` | Gemini, Groq and OpenRouter HTTP adapters |
 | `probes.py` | Certification probe engine producing certification records |
 | `certify.py` | Live certification entry point (Phase 3): model selection, work root, evidence files |
 
@@ -25,9 +25,8 @@ Runners are the harnesses that do the work: coding CLIs (Claude Code, Codex) and
 | gemini | API | all | author, review, validation | Flash class is the principal low cost worker |
 | groq | API | economical | author, review, validation | low risk only; never alone for high risk code |
 | openrouter | API | all | fallback, review | pinned `approved_models` and an explicit `data_policy` required |
-| kimi | API | standard | author, review | optional; only with `large_context`; absent key means not configured |
 
-Retired: windsurf, pi and the direct OpenAI API for routine coding (names `openai`, `openai-api`, `openai_api`, `openai-api-coding`). They have no profile. `registry.get_profile`, `registry.build_registry`, `probes.get_adapter` and `probes.probe_runner` raise `RetiredRunnerError` for them in any case or spacing. The policy validator rejects them, `registry.certified_runners` drops forged records for them, `select_runner` rejects them, and `discovery.fetch_catalog` refuses to query them.
+Retired: windsurf, pi, the direct OpenAI API for routine coding (names `openai`, `openai-api`, `openai_api`, `openai-api-coding`) and Kimi (retired 2026-12-17; its adapter and `MOONSHOT_API_KEY` loading are gone). They have no profile. `registry.get_profile`, `registry.build_registry`, `probes.get_adapter` and `probes.probe_runner` raise `RetiredRunnerError` for them in any case or spacing. The policy validator rejects them, `registry.certified_runners` drops forged records for them, `select_runner` rejects them, and `discovery.fetch_catalog` refuses to query them. A repository policy written while Kimi was active may still name `kimi` in `allowed_providers`, `author_providers`, `model_preferences`, `cli_models` or `runner_costs`: it loads with a warning and the name is ignored. A `.orchestration/team.json` panel that names a retired provider has it dropped.
 
 ## Model discovery
 
@@ -39,7 +38,7 @@ resolve_capabilities(snapshot, preferences, retired_ids=(), now=None, max_age_se
 save_snapshot(snapshot, path); load_snapshot(path); is_stale(snapshot, now, max_age_seconds)
 ```
 
-Clients: OpenAI compatible model listings for Groq, OpenRouter and Kimi, and the Gemini models list with pagination (only models supporting generateContent). `http_get(url, headers, timeout)` returns `HttpResponse(status, body)`. Keys come from the environment variable names `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `MOONSHOT_API_KEY` and `GEMINI_API_KEY`, travel only in headers (Bearer or `x-goog-api-key`), and never appear in URLs, snapshots or errors. A missing key gives the provider status `not_configured`.
+Clients: OpenAI compatible model listings for Groq and OpenRouter, and the Gemini models list with pagination (only models supporting generateContent). `http_get(url, headers, timeout)` returns `HttpResponse(status, body)`. Keys come from the environment variable names `GROQ_API_KEY`, `OPENROUTER_API_KEY` and `GEMINI_API_KEY`, travel only in headers (Bearer or `x-goog-api-key`), and never appear in URLs, snapshots or errors. A missing key gives the provider status `not_configured`.
 
 TLS: `default_http_get` and `default_http_post` always verify certificates with `discovery.tls_context()`. When neither `SSL_CERT_FILE`/`SSL_CERT_DIR` nor Python's default store provides trust anchors, it loads the first existing system CA file (`/etc/ssl/cert.pem` on macOS). This matters on the operator's Mac: the python.org Python 3.13 build ships without a CA store, and every API request failed with `CERTIFICATE_VERIFY_FAILED` until this fallback (live finding, 2026-09-24).
 
@@ -139,7 +138,7 @@ Checked on 2026-12-17 against Claude Code `2.1.345` and `2.1.322` and codex-cli 
 
 ```
 python3 -m openclaw_ecc_orchestrator.runners.certify
-    runners claude,codex,gemini,groq,openrouter,kimi   out DIR
+    runners claude,codex,gemini,groq,openrouter   out DIR
     [policy config.json] [step-timeout 170] [effort low] [claude-effort LEVEL]
     [claude-model ALIAS] [codex-model SLUG] [work-root DIR] [dry-run]
 ```

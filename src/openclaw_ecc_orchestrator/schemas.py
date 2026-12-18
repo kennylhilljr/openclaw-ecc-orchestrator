@@ -56,10 +56,18 @@ ALL_CERTIFICATION_CHECKS = CERTIFICATION_CHECKS + OPTIONAL_CERTIFICATION_CHECKS
 USAGE_KINDS = ("implementation", "repair", "review", "probe")
 RUNNER_KINDS = ("coding_cli", "api")
 
-KNOWN_PROVIDERS = ("claude", "codex", "gemini", "groq", "openrouter", "kimi")
+KNOWN_PROVIDERS = ("claude", "codex", "gemini", "groq", "openrouter")
 # Retired or disabled for routine coding. Matching is case and space insensitive.
 RETIRED_PROVIDERS = ("windsurf", "pi", "openai-api", "openai_api", "openai-api-coding",
-                     "openai")
+                     "openai", "kimi")
+# Retired after repository policies already named them (Kimi, 2026-12-17). A
+# policy that still lists one loads with a warning and the name is ignored, so
+# an old config keeps working while routing and certification refuse it.
+WITHDRAWN_PROVIDERS = ("kimi",)
+
+
+def withdrawn_warning(label: str, name: object) -> str:
+    return "%s names %s, which is retired; it is ignored, remove it" % (label, _show(name))
 
 
 def normalize_provider(name: object) -> str:
@@ -546,12 +554,16 @@ def validate_repository_policy(doc: Any) -> ValidationReport:
                                                       allow_empty=False):
         for name in providers:
             norm = normalize_provider(name)
-            if norm in RETIRED_PROVIDERS:
+            if norm in WITHDRAWN_PROVIDERS:
+                report.warnings.append(withdrawn_warning("allowed_providers", name))
+            elif norm in RETIRED_PROVIDERS:
                 report.error("allowed_providers contains retired provider %s" % _show(name))
             elif norm not in KNOWN_PROVIDERS or norm != name:
                 report.error("allowed_providers contains unknown provider %s" % _show(name))
             else:
                 allowed.append(norm)
+        if not allowed and not report.errors:
+            report.error("allowed_providers names no active provider")
 
     if "review_independence" in doc and doc["review_independence"] not in ("provider", "persona"):
         report.error("review_independence must be provider or persona")
@@ -559,7 +571,9 @@ def validate_repository_policy(doc: Any) -> ValidationReport:
     authors = doc.get("author_providers")
     if "author_providers" in doc and _check_str_list(authors, "author_providers", report, allow_empty=False):
         for name in authors:
-            if name not in allowed:
+            if normalize_provider(name) in WITHDRAWN_PROVIDERS:
+                report.warnings.append(withdrawn_warning("author_providers", name))
+            elif name not in allowed:
                 report.error("author_providers contains %s, which allowed_providers does not allow" % _show(name))
 
     budget = _obj(doc, "budget", report)
@@ -660,7 +674,9 @@ def validate_repository_policy(doc: Any) -> ValidationReport:
 
 
 def _check_provider_key(name: Any, label: str, report: ValidationReport) -> None:
-    if is_retired(name):
+    if normalize_provider(name) in WITHDRAWN_PROVIDERS:
+        report.warnings.append(withdrawn_warning(label, name))
+    elif is_retired(name):
         report.error("%s references retired provider %s" % (label, _show(name)))
     elif name not in KNOWN_PROVIDERS:
         report.error("%s references unknown provider %s" % (label, _show(name)))
@@ -1254,7 +1270,7 @@ def _repository_policy_schema() -> dict:
                 "description": "Path-pattern pairs which must be owned by the same work unit.",
             },
         },
-        "description": "Retired providers (windsurf, pi, openai-api) are rejected. openrouter in allowed_providers requires the openrouter block.",
+        "description": "Retired providers (windsurf, pi, openai-api) are rejected. Kimi is retired too; the runtime loads an older policy that still names it with a warning and ignores the name. openrouter in allowed_providers requires the openrouter block.",
     }
 
 

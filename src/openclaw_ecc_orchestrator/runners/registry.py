@@ -1,6 +1,6 @@
 """Runner registry: the only place runner names become routable profiles.
 
-Retired runners (windsurf, pi, direct OpenAI API coding) have no profile and
+Retired runners (windsurf, pi, direct OpenAI API coding, Kimi) have no profile and
 are rejected with :class:`RetiredRunnerError` wherever a name is resolved,
 so they cannot reach an active route through configuration or a forged
 certification record. Uncertified runners are excluded, never shown as
@@ -101,12 +101,6 @@ PROFILES: dict[str, RunnerProfile] = {
         review_classes=("economical", "standard", "advanced"),
         roles=frozenset({"fallback", "review"}),
         notes="fallback and review only, pinned approved models and explicit data policy."),
-    "kimi": RunnerProfile(
-        name="kimi", provider="kimi", family="moonshot", kind="api",
-        classes=("standard",), review_classes=("standard", "advanced"),
-        roles=frozenset({"author", "review"}), conditional="large_context",
-        notes="optional; only when certified and the context size warrants it. Reviews at advanced with "
-              "the K3 reasoning model (TEAM-DELIVERY-v2 panels)."),
 }
 
 _FAMILY_HINTS = (
@@ -115,7 +109,7 @@ _FAMILY_HINTS = (
     ("o4", "openai"), ("codex", "openai"),
     ("google/", "google"), ("gemini", "google"), ("gemma", "google"),
     ("meta-llama/", "meta"), ("llama", "meta"),
-    ("moonshotai/", "moonshot"), ("kimi", "moonshot"), ("moonshot", "moonshot"),
+    ("moonshotai/", "moonshot"), ("moonshot", "moonshot"),
     ("qwen/", "alibaba"), ("qwen", "alibaba"),
     ("deepseek", "deepseek"), ("mistralai/", "mistral"), ("mistral", "mistral"),
     ("mixtral", "mistral"), ("x-ai/", "xai"), ("grok", "xai"),

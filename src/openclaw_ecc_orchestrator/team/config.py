@@ -2,6 +2,8 @@
 
 import copy
 
+from ..schemas import is_retired
+
 CLASS_TIER = {"economical": 0, "standard": 1, "advanced": 2}
 ROLES = ("pr_reviewer", "security_reviewer", "verifier", "architect", "designer", "delivery_lead",
          "product_owner")
@@ -14,24 +16,24 @@ DEFAULTS = {
     "share_cap": 0.4,
     # Largest evidence pack (estimated tokens) each provider takes. Groq's free
     # tier allows 8K tokens per minute, so it only takes small packs.
-    "max_pack_tokens": {"groq": 6000, "gemini": 400000, "kimi": 200000, "claude": 150000, "codex": 150000},
+    "max_pack_tokens": {"groq": 6000, "gemini": 400000, "claude": 150000, "codex": 150000},
     "roles": {
         "pr_reviewer": {"class": "unit_review_tier", "panels": {
-            "economical": ["gemini", "groq", "kimi", "codex", "claude"],
-            "standard": ["kimi", "gemini", "codex", "claude"],
-            "advanced": ["kimi", "codex", "claude"]}, "cost_cap_usd_per_turn": 0.50},
-        "security_reviewer": {"class": "advanced", "panel": ["codex", "kimi", "claude"],
+            "economical": ["gemini", "groq", "codex", "claude"],
+            "standard": ["gemini", "codex", "claude"],
+            "advanced": ["codex", "claude"]}, "cost_cap_usd_per_turn": 0.50},
+        "security_reviewer": {"class": "advanced", "panel": ["codex", "gemini", "claude"],
                               "when": "high_risk_paths_or_security_signals",
                               "distinct_from": ["author", "pr_reviewer"], "cost_cap_usd_per_turn": 1.00},
         "verifier": {"class": "standard", "tools": True, "panel": ["codex", "claude"], "timeout_minutes": 30},
-        "architect": {"class": "advanced", "panel": ["kimi", "codex", "gemini", "claude"],
+        "architect": {"class": "advanced", "panel": ["codex", "gemini", "claude"],
                       "when": ["milestone_start", "contract_units", "milestone_end"], "contract_paths": [],
                       "cost_cap_usd_per_turn": 1.50},
         "designer": {"class": "standard", "images": True, "panel": ["gemini", "codex", "claude"],
                      "when_paths": [], "cost_cap_usd_per_turn": 0.50},
-        "delivery_lead": {"class": "standard", "panel": ["gemini", "groq", "kimi", "codex", "claude"],
+        "delivery_lead": {"class": "standard", "panel": ["gemini", "groq", "codex", "claude"],
                           "when": ["budget_stop", "milestone_end"], "cost_cap_usd_per_turn": 0.25},
-        "product_owner": {"class": "advanced", "pair": True, "panel": ["kimi", "codex", "claude"],
+        "product_owner": {"class": "advanced", "pair": True, "panel": ["codex", "claude"],
                           "at": "milestone_end", "cost_cap_usd_per_turn": 2.00},
     },
 }
@@ -83,6 +85,14 @@ def load(doc):
         for name, panel in panels.items():
             if not isinstance(panel, list) or not panel or not all(isinstance(p, str) for p in panel):
                 raise TeamConfigError(f"role {role}: panel {name} must be a non-empty list of providers")
+            # A team.json written before a provider retired (Kimi) may still
+            # name it; the retired name is dropped so it is never chosen.
+            active = [p for p in panel if not is_retired(p)]
+            if not active:
+                raise TeamConfigError(f"role {role}: panel {name} names only retired providers")
+            panel[:] = active
+    for provider in [p for p in cfg["max_pack_tokens"] if is_retired(p)]:
+        del cfg["max_pack_tokens"][provider]
     return cfg
 
 

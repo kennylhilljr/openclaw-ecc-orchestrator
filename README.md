@@ -34,7 +34,7 @@ flowchart LR
 | [src/openclaw_ecc_orchestrator/cli/](src/openclaw_ecc_orchestrator/cli/) | Operator CLI: argument parser (`main.py`), plans and the confirmation gate, configuration, inbox processor, preflight |
 | [src/openclaw_ecc_orchestrator/runs/](src/openclaw_ecc_orchestrator/runs/) | Run store, unit state machine, leases, conductor, plan validation and linting, repair loop, result envelope |
 | [src/openclaw_ecc_orchestrator/routing/](src/openclaw_ecc_orchestrator/routing/) | Classification, runner and reviewer selection, escalation, circuit breaker |
-| [src/openclaw_ecc_orchestrator/runners/](src/openclaw_ecc_orchestrator/runners/) | Claude Code and Codex adapters, Gemini, Groq, OpenRouter and Kimi HTTP adapters, model discovery, certification |
+| [src/openclaw_ecc_orchestrator/runners/](src/openclaw_ecc_orchestrator/runners/) | Claude Code and Codex adapters, Gemini, Groq and OpenRouter HTTP adapters, model discovery, certification |
 | [src/openclaw_ecc_orchestrator/team/](src/openclaw_ecc_orchestrator/team/) | Agent team delivery: `team.json`, role rotation, personas, `team-review` and `drive` |
 | [worktrees/](src/openclaw_ecc_orchestrator/worktrees/), [gates/](src/openclaw_ecc_orchestrator/gates/), [merge_queue/](src/openclaw_ecc_orchestrator/merge_queue/), [process/](src/openclaw_ecc_orchestrator/process/) | Worktree lifecycle and the shared Git state guard, gate commands, conflict prediction and merging, runner supervision and health checks |
 | [src/openclaw_ecc_orchestrator/plugin/](src/openclaw_ecc_orchestrator/plugin/) | Event emitter, `ApprovalBroker`, decision inbox, `required_user_actions` summary |
@@ -47,7 +47,7 @@ flowchart LR
 | [tests/](tests/) | `unittest` suite, including `tests/adversarial/` |
 | [AGENTS.md](AGENTS.md), [CLAUDE.md](CLAUDE.md) | Instructions for coding agents working on this repository |
 
-`.kimi-code/` and `.harnesskit/` hold local agent configuration written by the ECC installer and agent harnesses. They are not part of this project's code and are ignored by Git; `npx -p ecc-universal@2.2.1 ecc-install --target kimi --profile core`, run from the repository root, installs the Kimi Code configuration.
+`.kimi-code/` and `.harnesskit/` hold local agent configuration written by the ECC installer and agent harnesses. They are not part of this project's code and are ignored by Git. Kimi is retired (2026-12-17): it is no longer a runner, reviewer or recertification target, and `.kimi-code/` stays out of the repository.
 
 The documentation in `docs/` goes deeper than this page:
 
@@ -63,7 +63,7 @@ The runtime needs Python 3.11 or newer and Git 2.38 or newer (conflict predictio
 
 The OpenClaw plugin is plain ESM with no dependencies. Its tests need Node 22 or newer; OpenClaw 2026.9.6 itself needs Node 24.16 or newer.
 
-Real work needs more than the package. Dispatching a unit needs at least one certified runner: the `claude` or `codex` CLI signed in, or an API key for Gemini, Groq, OpenRouter or Kimi in the environment. The `bin/` wrappers, the Keychain helper and the launchd jobs target macOS.
+Real work needs more than the package. Dispatching a unit needs at least one certified runner: the `claude` or `codex` CLI signed in, or an API key for Gemini, Groq or OpenRouter in the environment. The `bin/` wrappers, the Keychain helper and the launchd jobs target macOS.
 
 Install from a clone:
 
@@ -160,9 +160,9 @@ Environment variables:
 | Variable | Read by |
 | --- | --- |
 | `HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME` | Default state and worktree locations |
-| `GEMINI_API_KEY`, `GROQ_API_KEY`, `MOONSHOT_API_KEY`, `OPENROUTER_API_KEY` | API runners and catalog refresh; `bin/with-keychain-secrets` loads them from the macOS Keychain for one command |
+| `GEMINI_API_KEY`, `GROQ_API_KEY`, `OPENROUTER_API_KEY` | API runners and catalog refresh; `bin/with-keychain-secrets` loads them from the macOS Keychain for one command |
 | `ECC_PYTHON` | The `bin/` wrappers, to choose the interpreter |
-| `ECC_RECERT_RUNNERS` | `bin/recertify-weekly`; default `claude,codex,gemini,groq,kimi` |
+| `ECC_RECERT_RUNNERS` | `bin/recertify-weekly`; default `claude,codex,gemini,groq` |
 | `ECC_GATEWAY_PORT` | `bin/ecc-decide`; default 18789 |
 
 ## Commands and examples
@@ -229,7 +229,7 @@ bin/with-keychain-secrets ecc-orchestrator catalog-refresh --out catalog.json
 ecc-orchestrator preflight
 ```
 
-The certify dry run writes only `/tmp/ecc-cert/plan.json` and calls no model. Without `--dry-run` it runs live probes and writes one certification record per runner plus `summary.json`; point the `certifications` setting at that summary. `bin/recertify-weekly` does the same for five runners and copies the summary to `.orchestration/runtime/cert-latest.json`. `catalog-refresh` fetches live model lists from Gemini, Groq and Kimi by default. `preflight` sends a real unit prompt through every certified coding runner in a throwaway worktree. [docs/runners.md](docs/runners.md) covers the probes and model selection.
+The certify dry run writes only `/tmp/ecc-cert/plan.json` and calls no model. Without `--dry-run` it runs live probes and writes one certification record per runner plus `summary.json`; point the `certifications` setting at that summary. `bin/recertify-weekly` does the same for four runners and copies the summary to `.orchestration/runtime/cert-latest.json`. `catalog-refresh` fetches live model lists from Gemini and Groq by default. `preflight` sends a real unit prompt through every certified coding runner in a throwaway worktree. [docs/runners.md](docs/runners.md) covers the probes and model selection.
 
 ## Testing
 

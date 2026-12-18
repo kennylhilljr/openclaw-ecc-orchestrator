@@ -27,8 +27,7 @@
     "codex",
     "gemini",
     "groq",
-    "openrouter",
-    "kimi"
+    "openrouter"
   ],
   "budget": {
     "max_cost_usd_per_unit": 5.0,
@@ -58,11 +57,6 @@
       ],
       "advanced": [
         "example-vendor/reviewer-*"
-      ]
-    },
-    "kimi": {
-      "standard": [
-        "example-long-context-*"
       ]
     }
   },
@@ -99,9 +93,6 @@
     },
     "groq": {
       "economical": 0.002
-    },
-    "kimi": {
-      "standard": 0.03
     }
   },
   "cost_estimation": {

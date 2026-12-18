@@ -33,7 +33,7 @@ POLICY = {
     "high_risk_paths": ["**/security/**", "migrations/**"],
     "required_checks": ["unit-tests"],
     "protected_commands": ["git push*"],
-    "allowed_providers": ["claude", "codex", "gemini", "groq", "kimi"],
+    "allowed_providers": ["claude", "codex", "gemini", "groq"],
     "budget": {"max_cost_usd_per_unit": 50, "max_cost_usd_total": 500, "max_minutes_per_unit": 600},
     "cli_models": {"codex": {"economical": "codex-econ", "standard": "codex-std", "advanced": "codex-adv"},
                    "claude": {"economical": "haiku", "standard": "sonnet", "advanced": "opus"}},
