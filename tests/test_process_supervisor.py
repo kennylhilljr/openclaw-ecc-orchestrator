@@ -6,7 +6,11 @@ import threading
 import time
 import unittest
 
-from openclaw_ecc_orchestrator.process.supervisor import Supervisor, pid_gone
+from unittest import mock
+
+from openclaw_ecc_orchestrator.process import supervisor as supervisor_module
+from openclaw_ecc_orchestrator.process.supervisor import (RUNNER_TMPDIR_TOKEN, Supervisor, fill_runner_tmpdir,
+                                                          pid_gone, remove_runner_tmpdir)
 
 PY = sys.executable
 
@@ -32,6 +36,64 @@ class SupervisorTests(unittest.TestCase):
 
     def tearDown(self):
         self._tmp.cleanup()
+
+    def test_runner_tmpdir_token_gets_a_private_folder_removed_afterwards(self):
+        """Issue #76: a Codex writable run gets its own TMPDIR folder per attempt instead of the shared one."""
+        code = ("import os, sys; d = sys.argv[1]; open(os.path.join(d, 'f'), 'w').write('x'); "
+                "print(d, oct(os.stat(d).st_mode & 0o777), os.path.isfile(os.path.join(d, 'f')))")
+        lines = []
+        res = self.sup.run([PY, "-c", code, RUNNER_TMPDIR_TOKEN], cwd=self.tmp, on_line=lambda s, l: lines.append(l))
+        self.assertEqual(res["exit_code"], 0, res)
+        folder, mode, wrote = lines[-1].split()
+        self.assertNotIn(RUNNER_TMPDIR_TOKEN, folder)
+        self.assertEqual((mode, wrote), ("0o700", "True"))
+        self.assertTrue(os.path.basename(folder).startswith("ecc-runner-"))
+        self.assertEqual(folder, os.path.realpath(folder))
+        self.assertFalse(os.path.exists(folder), "the folder outlived its process")
+        second = []
+        self.sup.run([PY, "-c", code, RUNNER_TMPDIR_TOKEN], cwd=self.tmp, on_line=lambda s, l: second.append(l))
+        self.assertNotEqual(second[-1].split()[0], folder)
+
+    def test_no_tmpdir_without_the_token(self):
+        handle = self.sup.start([PY, "-c", "pass"], cwd=self.tmp)
+        handle.wait()
+        self.assertIsNone(handle.tmpdir)
+
+    def test_the_prompt_after_the_end_of_options_is_never_rewritten(self):
+        prompt = "explain the literal %s placeholder" % RUNNER_TMPDIR_TOKEN
+        self.assertEqual(fill_runner_tmpdir(["x", RUNNER_TMPDIR_TOKEN, "--", prompt], "/t"), ["x", "/t", "--", prompt])
+        lines = []
+        handle = self.sup.start([PY, "-c", "import sys; print(sys.argv[2])", "--", prompt], cwd=self.tmp,
+                                on_line=lambda s, l: lines.append(l))
+        handle.wait()
+        self.assertIsNone(handle.tmpdir)
+        self.assertEqual(lines[-1], prompt)
+
+    def test_a_locked_folder_inside_the_tmpdir_is_still_removed(self):
+        code = ("import os, sys; d = os.path.join(sys.argv[1], 'a', 'b'); os.makedirs(d); "
+                "open(os.path.join(d, 'f'), 'w').write('x'); os.chmod(os.path.dirname(d), 0); print(sys.argv[1])")
+        lines = []
+        res = self.sup.run([PY, "-c", code, RUNNER_TMPDIR_TOKEN], cwd=self.tmp, on_line=lambda s, l: lines.append(l))
+        self.assertEqual(res["exit_code"], 0, res)
+        self.assertFalse(os.path.exists(lines[-1]))
+        self.assertNotIn("tmpdir_left", res)
+
+    def test_a_locked_tmpdir_itself_is_still_removed(self):
+        code = "import os, sys; os.makedirs(os.path.join(sys.argv[1], 'a')); os.chmod(sys.argv[1], 0); print(sys.argv[1])"
+        lines = []
+        res = self.sup.run([PY, "-c", code, RUNNER_TMPDIR_TOKEN], cwd=self.tmp, on_line=lambda s, l: lines.append(l))
+        self.assertEqual(res["exit_code"], 0, res)
+        self.assertIsNone(res["error"])
+        self.assertFalse(os.path.exists(lines[-1]))
+
+    def test_a_folder_that_cannot_be_removed_is_reported(self):
+        with mock.patch.object(supervisor_module, "remove_runner_tmpdir", return_value=False):
+            res = self.sup.run([PY, "-c", "pass", RUNNER_TMPDIR_TOKEN], cwd=self.tmp, log_path=self.log)
+        self.assertEqual(res["exit_code"], 0)
+        with open(self.log) as fh:
+            self.assertIn("could not remove the runner temporary folder " + res["tmpdir_left"], fh.read())
+        self.assertTrue(res["tmpdir_left"].startswith(os.path.realpath(tempfile.gettempdir())))
+        self.assertTrue(remove_runner_tmpdir(res["tmpdir_left"]))
 
     def test_minimal_allowlisted_env(self):
         code = "import os, json; print(json.dumps(sorted(os.environ)))"

@@ -247,13 +247,16 @@ def runner_command(ctx, op, punit, routing, worktree_path, brief=None):
              f"runner {routing['runner']} is an API runner; CLI dispatch launches coding CLI runners only",
              actions=[{"kind": "resolve_needs_user", "run_id": ctx.args.run_id, "unit_id": punit["id"],
                        "detail": "certify a coding CLI runner for this tier or drive the unit from Python"}])
-    argv = _with_handoff_dir(adapter.build_invocation(runner_prompt(punit, brief, coder_persona(ctx, op)),
-                                                      model=routing.get("model"),
-                                                      cwd=worktree_path, writable=True))
-    # Same runner and permissions, prompt filled in by the conductor: the
-    # handoff-only repair turn (TEAM-DELIVERY-v2 5.2).
-    repair = _with_handoff_dir(adapter.build_invocation(REPAIR_PROMPT_TOKEN, model=routing.get("model"),
-                                                        cwd=worktree_path, writable=True))
+    try:
+        argv = _with_handoff_dir(adapter.build_invocation(runner_prompt(punit, brief, coder_persona(ctx, op)),
+                                                          model=routing.get("model"),
+                                                          cwd=worktree_path, writable=True))
+        # Same runner and permissions, prompt filled in by the conductor: the
+        # handoff-only repair turn (TEAM-DELIVERY-v2 5.2).
+        repair = _with_handoff_dir(adapter.build_invocation(REPAIR_PROMPT_TOKEN, model=routing.get("model"),
+                                                            cwd=worktree_path, writable=True))
+    except ValueError as exc:  # Codex without a model (#76)
+        fail(op, "runner_command_available", str(exc))
     env_allow = list(adapter.env_allow()) if hasattr(adapter, "env_allow") else []
     return {"source": "registry", "argv": list(argv), "repair_argv": list(repair), "env_allow": env_allow}
 

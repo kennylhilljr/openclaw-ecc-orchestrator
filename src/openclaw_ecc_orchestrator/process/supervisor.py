@@ -18,15 +18,20 @@
   EVFILT_PROC/NOTE_EXIT (darwin, BSD), else ``Popen.poll()``; a failing
   monitor thread kills the group and records an error, so ``wait()`` always
   returns
+- an argv carrying ``RUNNER_TMPDIR_TOKEN`` gets a fresh private folder in its
+  place (one per process), removed once the process has finished
 """
 
 import datetime
+import json
 import os
 import queue
 from dataclasses import replace as dataclasses_replace
 import select
+import shutil
 import signal
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -39,6 +44,72 @@ from .redact import Redactor, StreamRedactor, looks_secret_name, redact_argv
 DEFAULT_ENV_ALLOW = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR")
 MAX_LINE = 65536
 READ_CHUNK = 65536
+# Placeholder for a per-attempt temporary folder. Codex writable runs exclude
+# /tmp and $TMPDIR from their sandbox and point the agent's TMPDIR here, so an
+# attempt cannot write where other processes keep their temporary files
+# (issue #76).
+RUNNER_TMPDIR_TOKEN = "{ECC_RUNNER_TMPDIR}"
+
+
+def _options_end(argv):
+    """Index of the "--" that ends the options (the prompt follows), else len."""
+    return argv.index("--") if "--" in argv else len(argv)
+
+
+def wants_runner_tmpdir(argv):
+    """Whether an option (never the prompt after "--") carries the token."""
+    return any(RUNNER_TMPDIR_TOKEN in str(a) for a in argv[:_options_end(argv)])
+
+
+def fill_runner_tmpdir(argv, folder):
+    """``argv`` with ``RUNNER_TMPDIR_TOKEN`` replaced by ``folder`` in the
+    options; the prompt after "--" is left as written. A token inside a
+    double-quoted TOML string (a Codex ``-c`` value) becomes the folder as an
+    escaped string, so any path stays one valid value."""
+    argv = [str(a) for a in argv]
+    cut = _options_end(argv)
+    quoted = '"%s"' % RUNNER_TMPDIR_TOKEN
+    return [a.replace(quoted, json.dumps(folder)).replace(RUNNER_TMPDIR_TOKEN, folder) for a in argv[:cut]] \
+        + argv[cut:]
+
+
+def unlock_tree(path):
+    """Make ``path`` and every folder under it (symlinks never followed)
+    readable, writable and searchable by the owner again; a runner may have
+    locked one. Missing paths are ignored."""
+    if not os.path.isdir(path) or os.path.islink(path):
+        return
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
+    for root, dirs, _files in os.walk(path):
+        for name in dirs:
+            full = os.path.join(root, name)
+            if not os.path.islink(full):
+                try:
+                    os.chmod(full, 0o700)
+                except OSError:
+                    pass
+
+
+def remove_runner_tmpdir(path):
+    """Remove a runner's temporary folder, unlocking it first. Returns True
+    once the folder is gone."""
+    for _ in range(3):
+        # Each pass unlocks what the walk can now reach (a folder locked with
+        # mode 0 hides its own children until it is unlocked).
+        unlock_tree(path)
+        shutil.rmtree(path, ignore_errors=True)
+        if not os.path.lexists(path):
+            return True
+    return False
+
+
+def make_runner_tmpdir(base=None):
+    """A fresh private (0700) folder for one runner process, as a real path:
+    the Codex sandbox compares resolved paths (macOS /var is /private/var)."""
+    return os.path.realpath(tempfile.mkdtemp(prefix="ecc-runner-", dir=base))
 
 
 def pid_gone(pid):
@@ -186,6 +257,7 @@ class ProcessHandle:
         self._health_thread = None
         self._health_errors = 0
         self._hung = None
+        self.tmpdir = None  # the RUNNER_TMPDIR_TOKEN folder, removed in _finish
 
     # == lifecycle ==
     def _start(self):
@@ -486,6 +558,9 @@ class ProcessHandle:
     def _finish(self, exit_code, sig, error=None, timed_out=False, cancelled=False, escalated=False, counts=None):
         if self._done.is_set():
             return
+        tmpdir_left = None
+        if self.tmpdir and not remove_runner_tmpdir(self.tmpdir):
+            tmpdir_left = self.tmpdir
         ended = self.clock()
         hung = self._hung is not None and cancelled
         result = {
@@ -511,6 +586,16 @@ class ProcessHandle:
         }
         if timed_out:
             result["exit_code"] = None
+        if tmpdir_left:
+            # Reported in the result, status.json and the log, not fatal: the
+            # run's own outcome stands.
+            result["tmpdir_left"] = tmpdir_left
+            if self.log_path:
+                try:
+                    with open(self.log_path, "a", encoding="utf-8") as log:
+                        log.write(f"[supervisor] could not remove the runner temporary folder {tmpdir_left}\n")
+                except OSError:
+                    pass
         if self.status_path:
             try:
                 atomic_write_json(self.status_path, result)
@@ -556,6 +641,8 @@ class Supervisor:
         ``timeout`` is an optional hard wall clock ceiling, off by default.
         ``parse_stdout(raw) -> dict`` reads the unredacted stdout once the
         process ends; the result's ``parsed`` holds its redacted string values.
+        ``RUNNER_TMPDIR_TOKEN`` in ``argv`` becomes a fresh folder for this
+        process (``handle.tmpdir``), removed when it finishes.
         """
         if isinstance(argv, (str, bytes)) or not isinstance(argv, (list, tuple)) or not argv:
             raise TypeError("argv must be a non-empty list of strings (no shell strings)")
@@ -572,9 +659,14 @@ class Supervisor:
                 redactor.add_secret(value)
         for value in (extra_env or {}).values():
             redactor.add_secret(str(value))
+        tmpdir = None
+        if wants_runner_tmpdir(argv):
+            tmpdir = make_runner_tmpdir()
+            argv = fill_runner_tmpdir(argv, tmpdir)
         handle = ProcessHandle(argv, cwd, env, redactor, on_line, log_path, status_path, timeout,
                                self.grace if grace is None else float(grace), self.clock, on_start, health=health,
                                parse_stdout=parse_stdout)
+        handle.tmpdir = tmpdir
         return handle._start()
 
     def run(self, argv, cwd, **kwargs):
