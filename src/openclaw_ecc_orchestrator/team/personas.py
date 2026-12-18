@@ -1,8 +1,9 @@
 """Role prompts and verdict parsing (TEAM-DELIVERY-v2 sections 3 and 6.3).
 
-Checklists are adapted from the agent-engineers persona prompts (pr_reviewer,
-security_reviewer, qa, architect, designer); their Linear, Slack and
-report-file mechanics are dropped. Every role ends with one parsable line.
+Checklists were adapted from the persona prompts (pr_reviewer,
+security_reviewer, qa, architect, designer) of the archived
+Agent-Engineers repository (archived history only); their Linear, Slack
+and report-file mechanics are dropped. Every role ends with one parsable line.
 """
 
 import json
