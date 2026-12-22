@@ -349,13 +349,14 @@ class Conductor:
                                                 "detail": detail}])
 
     def _agent_cap_refusal(self, run, tier, selection):
-        """`(reason, detail)` when the next attempt would take the run's agent
-        over its monthly cap, or when this month's spend cannot be read in
-        full; None when the dispatch may go ahead."""
+        """`(refusal, warnings)`. The refusal is `(reason, detail)` when the next
+        attempt would take the run's agent over its monthly cap, or when this
+        month's spend cannot be read in full; None when the dispatch may go
+        ahead. The warnings name attempts that could not be priced."""
         agent = requested_by(run)
         caps = ((self.policy or {}).get("budget") or {}).get("monthly_usd_by_agent") or {}
         if not isinstance(agent, str) or agent not in caps:
-            return None
+            return None, []
         month, spent, warnings, unreadable = month_key(self.clock()), 0.0, [], []
         store = self.manager.store
         for rid in store.list_runs():
@@ -371,19 +372,20 @@ class Conductor:
             spent += usd
             warnings += notes
         if unreadable:
-            return "agent_spend_unavailable", (
+            return ("agent_spend_unavailable", (
                 f"agent {agent} has a monthly cap, but its spend for {month} cannot be read: "
                 f"{', '.join(rid for rid, _ in unreadable)} failed to load ({unreadable[0][1]}); "
-                "repair or remove these runs, then resume the unit")
+                "repair or remove these runs (a run that was only locked needs no repair), then resume the unit"
+            )), warnings
         for note in warnings:
             log.warning(note)
         projected = projected_attempt_usd(selection.estimated_cost_usd, tier, self.tier_costs)
         cap = float(caps[agent])
         if spent + projected > cap + 1e-9:
-            return "agent_monthly_cap_exceeded", (
+            return ("agent_monthly_cap_exceeded", (
                 f"agent {agent} monthly cap {cap:.2f} USD for {month}: month to date {spent:.4f} USD plus "
-                f"projected {projected:.4f} USD exceeds the cap")
-        return None
+                f"projected {projected:.4f} USD exceeds the cap")), warnings
+        return None, warnings
 
     def assign_unit(self, run_id, unit_id, worker_id=None, *, large_context=False):
         """Route and assign a ready unit: classify, take the tier from the
@@ -409,15 +411,18 @@ class Conductor:
                                   large_context=large_context)
         if not selection.ok:
             return self._needs_user(run_id, unit_id, "no_eligible_runner", "; ".join(selection.reasons), op)
-        refusal = self._agent_cap_refusal(run, tier, selection)
+        refusal, cap_warnings = self._agent_cap_refusal(run, tier, selection)
         if refusal:
-            return self._needs_user(run_id, unit_id, refusal[0], refusal[1], op)
+            res = self._needs_user(run_id, unit_id, refusal[0], refusal[1], op)
+            res["warnings"] = list(res.get("warnings") or []) + cap_warnings
+            return res
         routing = {"tier": tier, "runner": selection.runner, "provider": selection.provider,
                    "model": selection.model, "family": selection.family,
                    "estimated_cost_usd": selection.estimated_cost_usd, "escalation": action}
         res = self.dispatcher.dispatch_unit(run_id, self.id, unit_id, worker_id or selection.runner,
                                             routing=routing)
         res["operation"] = op
+        res["warnings"] = list(res.get("warnings") or []) + cap_warnings
         return res
 
     def _record_outcome(self, run_id, unit_id, passed, objective, reason, cost_usd=0.0):

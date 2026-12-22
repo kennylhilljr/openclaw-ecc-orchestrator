@@ -142,6 +142,13 @@ class AssignTests(IntegrationBase):
         self.ok(self.m.annotate_unit("r-old", "c1", "u1", "escalation", {"attempts": ["not an object"]}))
         self.assert_refused(self.assign("r-new", "worker"), "r-new", "agent_spend_unavailable")
 
+    def test_unpriced_attempts_warn_in_the_result(self):
+        self.start({"worker": 100})
+        self.c.tier_costs = {}
+        with self.assertLogs("openclaw_ecc_orchestrator.runs.conductor", "WARNING"):
+            res = self.ok(self.assign("r-new", "worker"))
+        self.assertEqual(len([w for w in res["warnings"] if "r-old" in w and "tier_costs" in w]), 2)
+
     def test_directory_without_a_run_is_ignored(self):
         self.start({"worker": 100})
         with self.assertRaises(RunError):

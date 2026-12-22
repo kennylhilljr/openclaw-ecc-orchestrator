@@ -114,12 +114,12 @@ The repository policy can cap what each OpenClaw agent spends per calendar month
 
 The keys are OpenClaw agent ids and the values are non-negative USD amounts. Only the syntax of an id is checked (`^[a-z0-9][a-z0-9_-]*$`), because the orchestrator does not read the Gateway config; a misspelled id caps nobody. A run keeps the policy it was created with, so a changed cap applies to runs created (or replaced) afterwards.
 
-A run belongs to the agent in its metadata field `requested_by_agent`. The `drive` option `agent <id>` sets it before anything is dispatched, and it stays set for later drives and when the plan is replaced. A dry run does not set it. A drive that names another agent than the recorded one is refused with `requested_by_agent_unchanged`. A run without `requested_by_agent` has no cap and counts toward none.
+A run belongs to the agent in its metadata field `requested_by_agent`. The `drive` option `agent <id>` sets it before anything is dispatched, and it stays set for later drives and when the plan is replaced. A dry run does not set it. A drive that names another agent than the recorded one is refused with `requested_by_agent_unchanged`. A run without `requested_by_agent` has no cap and counts toward none. When a later drive attributes such a run, its earlier attempts count toward that agent too, each in its own month.
 
 Before `Conductor.assign_unit` dispatches an author attempt for a capped agent, it adds up the agent's attempts of the current month over all stored runs in the state directory:
 
 * An attempt counts in the month of its `at` timestamp. Attempts recorded before `at` existed count in the month their run was created.
-* An attempt with a recorded cost counts at that cost. An attempt without one (`cost_usd` missing or 0) counts at the configured `tier_costs` for its tier, or at 0 with a logged warning when the tier has no estimate.
+* An attempt with a recorded cost counts at that cost. An attempt without one (`cost_usd` missing or 0) counts at the configured `tier_costs` for its tier, or at 0 with a warning (in the log and the assignment's result) when the tier has no estimate. Set `tier_costs` for every tier that Codex works at, otherwise its attempts do not use up the cap.
 * The next attempt is projected at the larger of the selected runner's `estimated_cost_usd` and `tier_costs` for the tier.
 
 When the month to date plus the projection exceeds the cap, the unit goes to `needs_user` with reason `agent_monthly_cap_exceeded`; the detail names the agent, the cap, the month, the spend and the projection. When a stored run cannot be loaded, the unit goes to `needs_user` with reason `agent_spend_unavailable`, because skipping the run would undercount the month. After the cause is gone (a new month, a repaired run), `resume` sends the unit back to `ready`.
