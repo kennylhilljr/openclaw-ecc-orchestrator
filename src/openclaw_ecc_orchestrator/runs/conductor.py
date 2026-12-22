@@ -61,7 +61,7 @@ from . import repair as R
 from . import state as S
 from .agent_budget import month_key, month_to_date_usd, projected_attempt_usd, requested_by
 from .envelope import SCHEMA_VERSION, check, envelope
-from .manager import MERGE_SUMMARY_KEYS
+from .manager import MERGE_SUMMARY_KEYS, RunError
 from .store import StoreError, iso
 
 try:  # provided by the worktrees package; optional until it lands
@@ -818,6 +818,8 @@ class Conductor:
         if handle.pid is None:
             result = handle.wait()
             self.manager.transition(run_id, self.id, unit_id, S.FAILED, reason="spawn_failed")
+            self.manager.end_attempt_spend(run_id, self.id, unit_id, unit["attempts"], 0.0, "spawn_failed",
+                                           ran=False)
             return envelope(op, ok=False, checks=[check("runner_started", False, result["error"])])
         rec = self.manager.record_process(run_id, self.id, unit_id,
                                           {"pid": handle.pid, "log_path": log_path, "conductor_id": self.id})
@@ -842,7 +844,20 @@ class Conductor:
             self._cancel_terminal[(run_id, unit_id)] = (terminal, reason)
         if handle is None:
             target = S.CANCELLED if terminal else S.FAILED
-            return self.manager.transition(run_id, self.id, unit_id, target, reason=f"cancelled:{reason}")
+            try:
+                unit = (self.manager.load(run_id).get("units") or {}).get(unit_id) or {}
+            except RunError:
+                unit = {}  # the transition below reports the missing run
+            res = self.manager.transition(run_id, self.id, unit_id, target, reason=f"cancelled:{reason}")
+            if res["ok"] and unit.get("state") == S.ASSIGNED:  # no runner started for this attempt
+                self.manager.end_attempt_spend(run_id, self.id, unit_id, unit.get("attempts"), 0.0,
+                                               "cancelled_before_start", ran=False)
+            elif res["ok"] and unit:
+                # An entry still open here belongs to a runner this conductor no longer
+                # holds (running or interrupted after a restart); closed ones are left as is.
+                self.manager.end_attempt_spend(run_id, self.id, unit_id, unit.get("attempts"), 0.0,
+                                               "cancelled_without_runner")
+            return res
         handle.cancel(reason)
         return self.wait_unit(run_id, unit_id)
 
@@ -1054,6 +1069,15 @@ class Conductor:
                 "hung": bool(result.get("hung")), "timed_out": bool(result.get("timed_out")),
                 "error": bool(result.get("error"))})
             stage["completed_event"] = True
+        # Read before the guard: a stopped attempt still reports its cost.
+        doc, missing = self._read_handoff(key, handoff)
+        cost = 0.0
+        if isinstance(doc, dict) and isinstance(doc.get("usage"), dict):
+            value = doc["usage"].get("cost_usd")
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
+                cost = float(value)
+        if not cost:
+            cost = float((result.get("parsed") or {}).get("cost_usd") or 0.0)
         if not stage.get("guard"):
             before = self._git_before.get(key)
             if self.git_state_guard is not None and before is not None:
@@ -1068,6 +1092,10 @@ class Conductor:
                                                {"target_moved_outside_scope": target_move})
                 if changes:
                     data["shared_git_state_changes"] = changes
+                    res = self.manager.end_attempt_spend(run_id, self.id, unit_id, unit["attempts"], cost,
+                                                         "shared_git_state_changed")
+                    if not res["ok"]:  # idempotent: the wait retries it
+                        return envelope(op, ok=False, checks=res["checks"], data=data), False
                     res = self.manager.transition(run_id, self.id, unit_id, S.NEEDS_USER,
                                                   reason="shared_git_state_changed")
                     if not res["ok"]:
@@ -1084,14 +1112,6 @@ class Conductor:
                                                                       + ", ".join(changes)}],
                                     data=data), True
             stage["guard"] = True
-        doc, missing = self._read_handoff(key, handoff)
-        cost = 0.0
-        if isinstance(doc, dict) and isinstance(doc.get("usage"), dict):
-            value = doc["usage"].get("cost_usd")
-            if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
-                cost = float(value)
-        if not cost:
-            cost = float((result.get("parsed") or {}).get("cost_usd") or 0.0)
         if not stage.get("usage"):
             # Usage is additive. Remember the totals it starts from, so a retry
             # after a call that wrote the increment and then raised can tell it
@@ -1109,6 +1129,14 @@ class Conductor:
                     return envelope(op, ok=False, changed=True, checks=usage["checks"],
                                     required_user_actions=usage["required_user_actions"], data=data), False
                 stage["usage"] = True
+        if not stage.get("spend"):
+            # Close the attempt's spend entry on every ending from here on:
+            # cancelled, stopped (`_stop_runner`), failed or accepted (issue #98).
+            res = self.manager.end_attempt_spend(run_id, self.id, unit_id, unit["attempts"], cost,
+                                                 "cancelled" if result.get("cancelled") else "runner_finished")
+            if not res["ok"]:
+                return envelope(op, ok=False, changed=True, checks=res["checks"], data=data), False
+            stage["spend"] = True
         cancel = self._cancel_terminal.get(key)
         if result["cancelled"] and cancel is not None:
             terminal, reason = cancel
