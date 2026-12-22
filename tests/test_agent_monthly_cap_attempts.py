@@ -135,6 +135,16 @@ class MonthlyCapAttemptTests(IntegrationBase):
         self.assertEqual((entry["reason"], entry["ran"]), ("cancelled_without_runner", True))
         self.assertEqual(self.counted("r1"), 0.4)
 
+    def test_cancel_of_an_interrupted_unit_closes_its_entry(self):
+        self.start()
+        self.new_run("r1")
+        self.ok(self.c.assign_unit("r1", "u1"))
+        self.ok(self.m.transition("r1", "c1", "u1", "running", reason="test"))
+        self.ok(self.m.transition("r1", "c1", "u1", "interrupted", reason="test"))
+        self.ok(self.c.cancel_unit("r1", "u1"))
+        self.assertEqual(self.entry("r1")["reason"], "cancelled_without_runner")
+        self.assertEqual(self.counted("r1"), 0.4)
+
 
 if __name__ == "__main__":
     unittest.main()
