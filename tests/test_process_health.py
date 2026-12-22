@@ -4,10 +4,13 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
+from unittest import mock
 
 from openclaw_ecc_orchestrator.process import health as H
+from openclaw_ecc_orchestrator.process import supervisor as supervisor_module
 from openclaw_ecc_orchestrator.process.supervisor import Supervisor
 try:
     from ._ps import ps_permitted
@@ -272,6 +275,57 @@ class RealProcessTests(unittest.TestCase):
         states = [r.state for r in seen if r.changed]
         self.assertEqual(states, [H.SUSPECTED_HANG, H.HUNG])
         self.assertEqual(seen[-1].evidence["flat_checks"], 3)
+
+    @unittest.skipUnless(ps_permitted(), "ps is not permitted in this sandbox")
+    def test_wait_returns_only_after_a_slow_hung_callback(self):
+        # Issue #100: the hung check cancels the process before on_check runs;
+        # wait() must not return while that callback is still writing.
+        seen = []
+
+        def slow_on_check(result):
+            if result.hung:
+                time.sleep(1.5)
+            seen.append(result.state)
+        cfg = H.HealthConfig(settings=H.HealthSettings.for_tests(0.25, 3), on_check=slow_on_check)
+        res = self.sup.run([PY, "-c", "import time; time.sleep(60)"], cwd=self.tmp, health=cfg)
+        self.assertTrue(res["hung"], res)
+        self.assertEqual(seen[-1], H.HUNG)
+
+    @unittest.skipUnless(ps_permitted(), "ps is not permitted in this sandbox")
+    def test_wait_with_a_deadline_raises_until_the_hung_callback_returns(self):
+        release = threading.Event()
+        seen = []
+
+        def blocked_on_check(result):
+            if result.hung:
+                release.wait(10)
+            seen.append(result.state)
+        cfg = H.HealthConfig(settings=H.HealthSettings.for_tests(0.25, 3), on_check=blocked_on_check)
+        handle = self.sup.start([PY, "-c", "import time; time.sleep(60)"], cwd=self.tmp, health=cfg)
+        deadline = time.monotonic() + 20
+        while not handle._done.is_set() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(handle._done.is_set())
+        with self.assertRaises(TimeoutError):
+            handle.wait(0.2)
+        release.set()
+        res = handle.wait(5)
+        self.assertTrue(res["hung"], res)
+        self.assertEqual(seen[-1], H.HUNG)
+
+    def test_stuck_callback_is_waited_for_at_most_the_grace(self):
+        release = threading.Event()
+
+        def stuck_on_check(result):
+            release.wait(30)
+        cfg = H.HealthConfig(settings=H.HealthSettings.for_tests(0.1, 1000), on_check=stuck_on_check)
+        with mock.patch.object(supervisor_module, "HEALTH_CALLBACK_GRACE", 0.5):
+            start = time.monotonic()
+            res = self.sup.run([PY, "-c", "import time; time.sleep(0.4)"], cwd=self.tmp, health=cfg)
+            took = time.monotonic() - start
+        release.set()
+        self.assertEqual(res["exit_code"], 0)
+        self.assertLess(took, 5)
 
     def test_cpu_busy_child_is_not_hung(self):
         code = "import time\nend = time.time() + 2.5\nx = 0\nwhile time.time() < end:\n    x += 1\n"

@@ -22,6 +22,11 @@
   EVFILT_PROC/NOTE_EXIT (darwin, BSD), else ``Popen.poll()``; a failing
   monitor thread kills the group and records an error, so ``wait()`` always
   returns
+- ``wait()`` returns only once a health callback (``on_check``) that is
+  still running when the process finishes has returned, so a reader never
+  sees the health state of an earlier check on a process that already ended
+  (issue #100); a callback that stays stuck is waited for at most
+  ``HEALTH_CALLBACK_GRACE`` seconds
 - an argv carrying ``RUNNER_TMPDIR_TOKEN`` gets a fresh private folder in its
   place (one per process), removed once the process has finished
 """
@@ -49,6 +54,10 @@ DEFAULT_ENV_ALLOW = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TMPDIR")
 PS_TIMEOUT = 2.0
 MAX_LINE = 65536
 READ_CHUNK = 65536
+# Longest wait() waits, after the process finished, for a health callback still
+# running (issue #100). A callback writes a status annotation and returns in
+# milliseconds; the cap only keeps a stuck callback from blocking wait().
+HEALTH_CALLBACK_GRACE = 10.0
 # Placeholder for a per-attempt temporary folder. Codex writable runs exclude
 # /tmp and $TMPDIR from their sandbox and point the agent's TMPDIR here, so an
 # attempt cannot write where other processes keep their temporary files
@@ -295,6 +304,7 @@ class ProcessHandle:
         self._cancel = threading.Event()
         self._cancel_reason = None
         self._done = threading.Event()
+        self._done_at = None  # monotonic time _done was set
         self._result = None
         self._thread = None
         self._watcher = None
@@ -359,7 +369,24 @@ class ProcessHandle:
             thread = self._thread
             if thread is not None and not thread.is_alive() and not self._done.is_set():
                 self._fail_safe(RuntimeError("monitor thread ended without a result"))
+        self._await_health_callback(deadline)
         return self._result
+
+    def _await_health_callback(self, deadline):
+        """Wait for a health check still in flight once the process is done:
+        the hung check cancels the process before its ``on_check`` writes the
+        final health state, so without this a caller could read the state of
+        the previous check (issue #100). Waits at most HEALTH_CALLBACK_GRACE
+        seconds after the process finished; within that window a ``deadline``
+        that runs out first raises TimeoutError, so a retry waits again."""
+        thread = self._health_thread
+        if thread is None or thread is threading.current_thread() or not thread.is_alive():
+            return
+        limit = (self._done_at if self._done_at is not None else time.monotonic()) + HEALTH_CALLBACK_GRACE
+        end = limit if deadline is None else min(limit, deadline)
+        thread.join(max(0.0, end - time.monotonic()))
+        if thread.is_alive() and deadline is not None and deadline < limit:
+            raise TimeoutError("health callback still running")
 
     @property
     def result(self):
@@ -539,6 +566,7 @@ class ProcessHandle:
                 self._result = {"schema_version": SCHEMA_VERSION, "pid": self.pid, "exit_code": exit_code,
                                 "signal": sig, "timed_out": False, "cancelled": False, "error": error,
                                 "argv": redact_argv(self.argv, self.redactor), "lines": {"stdout": 0, "stderr": 0}}
+                self._done_at = time.monotonic()
                 self._done.set()
 
     def _monitor_loop(self):
@@ -700,6 +728,7 @@ class ProcessHandle:
         if self.parse_stdout:
             result["parsed"] = self._parsed()  # in memory only, not in status.json
         self._result = result
+        self._done_at = time.monotonic()
         self._done.set()
 
     def _parsed(self):
