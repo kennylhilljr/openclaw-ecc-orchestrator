@@ -10,17 +10,20 @@ try:
     from ._units import policy as make_policy
     from ._units import work_unit
     from .test_team_drive import DriveBase
+    from . import test_team_learning as TL
     from .test_team_review import TeamBase
 except ImportError:  # discovered as a top level module
     from _integration import IntegrationBase
     from _units import policy as make_policy
     from _units import work_unit
     from test_team_drive import DriveBase
+    import test_team_learning as TL
     from test_team_review import TeamBase
 
 from openclaw_ecc_orchestrator.cli import commands as CMD
 from openclaw_ecc_orchestrator.runs import agent_budget as B
 from openclaw_ecc_orchestrator.runs.store import iso
+from openclaw_ecc_orchestrator.team.review import AgentCapRefused
 
 DEC = "2026-12-05T10:00:00+00:00"
 FLAT = {0: 1.0, 1: 1.0, 2: 1.0}
@@ -200,6 +203,31 @@ class DriveCapTests(DriveBase):
         self.assertEqual(res["data"]["stop"], "agent_monthly_cap_exceeded")
         self.assertIn("architect turn", res["data"]["detail"])
         self.assertEqual((self.calls, self.dispatched), ([], []))
+
+
+class StewardCapTests(TL.StewardTests):
+    """Only the cap test runs here; the inherited steward tests run in their own module."""
+
+    def test_a_refused_steward_keeps_its_lessons_pending(self):
+        self.write_steward(["AGENTS.md", ".agents/LESSONS.md"])
+        drive = self.make(self.units2(), team=self.team())
+        real = drive.step._turn
+
+        def turn(role, *args, **kw):
+            if role == "steward":
+                raise AgentCapRefused("agent_monthly_cap_exceeded", "agent worker monthly cap 1.00 USD")
+            return real(role, *args, **kw)
+
+        drive.step._turn = turn
+        res = drive.go()
+        self.assertEqual(res["data"]["stop"], "agent_monthly_cap_exceeded")
+        learning = self.drive_state()["learning"]
+        self.assertEqual(learning["seen"], 0)
+        self.assertTrue(drive.steward.pending())
+
+
+for _name in [n for n in dir(TL.StewardTests) if n.startswith("test_")]:
+    setattr(StewardCapTests, _name, None)
 
 
 if __name__ == "__main__":

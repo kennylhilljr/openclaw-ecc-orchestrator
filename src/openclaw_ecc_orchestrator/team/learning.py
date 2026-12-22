@@ -234,6 +234,7 @@ class Steward:
         repo = self.d.c.worktrees.repo
         target = self.d.c.target
         n = len(self.state["runs"]) + 1
+        before_pass = {k: self.state.get(k) for k in ("seen", "merged_at_last")}
         self.state["seen"] = int(self.state.get("seen", 0)) + len(lessons)
         self.state["merged_at_last"] = sum(1 for u in self.d.run()["units"].values() if u["state"] == "merged")
         record = {"n": n, "at": iso(self.d.clock()), "lessons": [x["id"] for x in lessons], "final": final}
@@ -267,8 +268,18 @@ class Steward:
             prompt = P.steward_prompt(rest, ownership, self.cfg["ledger"], ", ".join(self.cfg["spec_paths"]),
                                       catalog=catalog)
             self.d.progress(f"practices {n}: steward ({choice['runner']}) on {len(rest)} lesson(s)")
-            turn = self.d.step._turn("steward", choice, prompt, path, True, self.d.run_id, f"_practices-{n}",
-                                     float(self.cfg["timeout_minutes"]) * 60)
+            from .review import AgentCapRefused  # review imports this module
+            try:
+                turn = self.d.step._turn("steward", choice, prompt, path, True, self.d.run_id, f"_practices-{n}",
+                                         float(self.cfg["timeout_minutes"]) * 60)
+            except AgentCapRefused:
+                # Nothing was paid for: offer these lessons again once the cap allows (issue #94).
+                for key, value in before_pass.items():
+                    if value is None:
+                        self.state.pop(key, None)
+                    else:
+                        self.state[key] = value
+                raise
             head = git_out(["rev-parse", "HEAD"], path)
             report = _steward_line(turn.get("text"))
             record.update(steward=choice["runner"], branch=branch, head=head, applied=report.get("applied"),
