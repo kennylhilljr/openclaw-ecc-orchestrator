@@ -8,7 +8,7 @@
 
 A Python runtime and operator CLI (`ecc-orchestrator`) that takes an ECC task plan, routes each work unit to a certified coding runner, runs it in its own Git worktree, verifies and reviews the result, and merges it through a local sequential queue. An OpenClaw plugin shows the runtime's events and relays approval decisions back to it.
 
-Local setup, the `bin/ecc` wrapper that finds a project's configuration, and project templates live in [ecc-customization](https://github.com/kennylhilljr/ecc-customization). The implementation specification (TEAM-DELIVERY and the migration ledger) lives in the private `agent-control-plane-infra` repository. This repository does not implement chat, identity, session storage, provider billing or a dashboard: OpenClaw owns those, ECC owns workflow doctrine, and Git owns code integration.
+Local setup, the `bin/ecc` wrapper that finds a project's configuration, and project templates live in [ecc-customization](https://github.com/kennylhilljr/ecc-customization). The implementation specification (TEAM-DELIVERY and the migration ledger) lives in the public [agent-control-plane-infra](https://github.com/kennylhilljr/agent-control-plane-infra) repository, which also holds the migration plan for the wider ECC and OpenClaw platform. The issue and pull request bots (`issue-worker-bots`, `pr-review-bots`) and the shared skills catalog (`skills-catalog`) are separate repositories. This repository does not implement chat, identity, session storage, provider billing or a dashboard: OpenClaw owns those, ECC owns workflow doctrine, and Git owns code integration.
 
 [Quick start](#quick-start) · [Configuration](#configuration) · [Commands](#commands-and-examples) · [Testing](#testing) · [Security](#security-boundaries) · [CLI guide](docs/cli.md)
 
@@ -56,6 +56,9 @@ The documentation in `docs/` goes deeper than this page:
 - [docs/routing.md](docs/routing.md): document validation, tier, runner and reviewer selection, escalation.
 - [docs/runners.md](docs/runners.md): CLI and API runners, model discovery, certification probes.
 - [docs/openclaw-events.md](docs/openclaw-events.md): the event log and the approval decision contract with OpenClaw.
+- [docs/ci.md](docs/ci.md): `scripts/check.sh` and the GitHub Actions workflow that runs it.
+- [docs/lessons.md](docs/lessons.md): how `drive` records lessons and the practices steward applies them; shared skills catalog setup.
+- [docs/sdd/SPEC.md](docs/sdd/SPEC.md): the spec-driven development improvement spec, with [RECOMMENDATIONS.md](docs/sdd/RECOMMENDATIONS.md), [MANUAL-STEPS.md](docs/sdd/MANUAL-STEPS.md) and the plans in [docs/sdd/plans/](docs/sdd/plans/). `scripts/spec_lint.py` checks the spec structure.
 
 ## Dependencies and installation
 
@@ -256,7 +259,7 @@ The plugin has its own Node suites. The contract suite runs the plugin's decisio
 (cd integrations/openclaw-plugin && npm test && npm run test:contract)
 ```
 
-`npm run test:integration` starts a disposable OpenClaw gateway and needs `openclaw` 2026.9.6 installed. `bin/roundtrip-smoke` runs a live round trip through a real OpenClaw gateway and the launchd inbox processor. Neither is automated: the CI workflow (`.github/workflows/ci.yml`) runs `scripts/check.sh`, which covers the Python tests, the plugin unit tests and the secret scan.
+`npm run test:integration` starts a disposable OpenClaw gateway and needs `openclaw` 2026.9.6 installed. `bin/roundtrip-smoke` runs a live round trip through a real OpenClaw gateway and the launchd inbox processor. Neither is automated: the CI workflow (`.github/workflows/ci.yml`, on Python 3.11 and 3.12) runs `scripts/check.sh`, which covers the Python tests, the plugin unit tests and the secret scan.
 
 Before opening a pull request, run `scripts/check.sh`, the one command that runs the Python tests, the plugin unit tests and the secret scan. It uses `python3`, or the interpreter in `PYTHON` (`PYTHON=python3.12 scripts/check.sh`), and fails the Python step on anything older than 3.11 ([docs/ci.md](docs/ci.md) has the GitHub Actions workflow that runs it).
 
