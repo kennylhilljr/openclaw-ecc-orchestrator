@@ -852,7 +852,9 @@ class Conductor:
             if res["ok"] and unit.get("state") == S.ASSIGNED:  # no runner started for this attempt
                 self.manager.end_attempt_spend(run_id, self.id, unit_id, unit.get("attempts"), 0.0,
                                                "cancelled_before_start", ran=False)
-            elif res["ok"] and unit:  # a runner this conductor no longer holds (no-op when already closed)
+            elif res["ok"] and unit:
+                # An entry still open here belongs to a runner this conductor no longer
+                # holds (running or interrupted after a restart); closed ones are left as is.
                 self.manager.end_attempt_spend(run_id, self.id, unit_id, unit.get("attempts"), 0.0,
                                                "cancelled_without_runner")
             return res

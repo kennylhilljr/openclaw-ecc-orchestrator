@@ -145,6 +145,17 @@ class MonthlyCapAttemptTests(IntegrationBase):
         self.assertEqual(self.entry("r1")["reason"], "cancelled_without_runner")
         self.assertEqual(self.counted("r1"), 0.4)
 
+    def test_cancel_leaves_an_already_closed_entry_alone(self):
+        self.start()
+        self.new_run("r1")
+        self.ok(self.c.assign_unit("r1", "u1"))
+        self.ok(self.m.end_attempt_spend("r1", "c1", "u1", 1, 0.2, "runner_finished"))
+        self.ok(self.m.transition("r1", "c1", "u1", "needs_user", reason="test"))
+        before = self.entry("r1")
+        self.ok(self.c.cancel_unit("r1", "u1"))
+        self.assertEqual(self.entry("r1"), before)
+        self.assertEqual(self.counted("r1"), 0.2)
+
 
 if __name__ == "__main__":
     unittest.main()
