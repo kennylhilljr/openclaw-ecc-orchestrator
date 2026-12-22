@@ -354,6 +354,26 @@ class Conductor:
         return self.agent_cap_refusal(run, projected_attempt_usd(selection.estimated_cost_usd, tier,
                                                                  self.tier_costs))
 
+    def _extra_call_refusal(self, run, tier, what):
+        """`agent_cap_refusal` for a paid runner call inside an author attempt
+        (the handoff repair turn, the skills pass), projected at `tier_costs`
+        for the unit's tier (issue #104)."""
+        return self.agent_cap_refusal(run, projected_attempt_usd(None, tier, self.tier_costs), what=what)
+
+    def _record_extra_spend(self, run_id, unit_id, role, provider, model, tier, cost, error):
+        """Record a handoff repair turn or skills pass in `metadata.team_spend`,
+        dated now, so the monthly cap of the run's agent counts it (issue #104)."""
+        run = self.manager.load(run_id)
+        if requested_by(run) is None:
+            return  # an unattributed run counts toward no cap (docs/routing.md)
+        usable = isinstance(cost, (int, float)) and not isinstance(cost, bool) and cost >= 0
+        entry = {"role": role, "unit_id": unit_id, "provider": provider, "model": model, "tier": tier,
+                 "cost_usd": float(cost) if usable else 0.0, "error": bool(error), "at": iso(self.clock())}
+        res = self.manager.record_team_spend(run_id, self.id, entry)
+        if not res.get("ok"):
+            log.warning("run %s: %s by %s not recorded for the monthly cap: %s", run_id, role, provider,
+                        "; ".join(str(c.get("detail")) for c in res.get("checks") or []))
+
     def agent_cap_refusal(self, run, projected, what="attempt"):
         """`(refusal, warnings)`. The refusal is `(reason, detail)` when spending
         `projected` USD next would take the run's agent over its monthly cap,
@@ -562,9 +582,21 @@ class Conductor:
 
     def _repair_handoff(self, run_id, unit_id, workspace, problems, data):
         """Section 5.2: one short turn that rewrites only the handoff. Not an
-        attempt: the escalation record is not charged. Returns the re-read
-        (doc, missing)."""
+        attempt: the escalation record is not charged, but the turn counts toward
+        the monthly cap of the run's agent (issue #104). Returns the re-read
+        (doc, missing), or None when the cap refused the turn."""
         key = (run_id, unit_id)
+        run = self.manager.load(run_id)
+        routing = run["units"][unit_id].get("routing") or {}
+        refusal, warnings = self._extra_call_refusal(run, routing.get("tier"), "handoff repair turn")
+        if refusal:
+            record = {"problems": problems[:20], "at": iso(self.clock()), "skipped": refusal[0],
+                      "detail": refusal[1]}
+            data["handoff_repair"] = record
+            if warnings:
+                data.setdefault("warnings", []).extend(warnings)
+            self.manager.annotate_unit(run_id, self.id, unit_id, "handoff_repair", record)
+            return None
         with self._lock:
             self._repairs_used[key] = self._repairs_used.get(key, 0) + 1
             template = list(self._repair_argv.get(key) or [])
@@ -578,7 +610,7 @@ class Conductor:
             handle = self.supervisor.start(argv, cwd=workspace["path"], env_allow=self.runner_env_allow,
                                            extra_env={HANDOFF_ENV: handoff_path, UNIT_ENV: unit_id},
                                            log_path=(log_path[:-4] + "-handoff-repair.log") if log_path else None,
-                                           timeout=self.repair_timeout)
+                                           timeout=self.repair_timeout, parse_stdout=runner_usage)
             if handle.pid is None:
                 result = handle.wait()
             else:
@@ -590,6 +622,10 @@ class Conductor:
                         self._keep_lease(run_id)
             record.update(exit_code=result.get("exit_code"), duration_s=result.get("duration_s"),
                           error=result.get("error"))
+            self._record_extra_spend(run_id, unit_id, "handoff_repair", routing.get("runner"),
+                                     routing.get("model"), routing.get("tier"),
+                                     (result.get("parsed") or {}).get("cost_usd"),
+                                     result.get("error") or result.get("exit_code") != 0)
         except (OSError, TypeError, ValueError) as exc:
             record["error"] = f"{type(exc).__name__}: {exc}"
         doc, missing = self._read_handoff(key, None)
@@ -619,6 +655,15 @@ class Conductor:
         if not path or not os.path.isdir(path):
             return None
         record = {"runner": runner, "author": author, "attempt": unit.get("attempts"), "at": iso(self.clock())}
+        tier = (unit.get("routing") or {}).get("tier")
+        refusal, warnings = self._extra_call_refusal(run, tier, "skills pass")
+        if refusal:  # the pass is skipped and the gates judge the attempt (issue #104)
+            record["status"] = f"skipped: {refusal[0]}"
+            record["detail"] = refusal[1]
+            self.manager.annotate_unit(run_id, self.id, unit_id, "skills_pass", record)
+            for note in warnings:
+                log.warning(note)
+            return record
         plan_unit = self.manager.plan_unit(run, unit_id)
         files = list((plan_unit.get("scope") or {}).get("files") or [])
         high = plan_unit.get("risk") == "high"
@@ -635,6 +680,7 @@ class Conductor:
             "push, switch branches or touch other files. " + SUBAGENT_LINE + " Finish with one line: ECC_SKILLS "
             '{"simplify": "...", "verify": "...", "code_review": "..."' + (', "security_review": "..."' if high else "")
             + '} summarizing what each found and changed.')
+        model = None
         if self.skills_pass_argv is not None:
             argv = list(self.skills_pass_argv(prompt, path))
             env_allow = ()
@@ -659,7 +705,7 @@ class Conductor:
         os.makedirs(os.path.dirname(log_path), exist_ok=True)
         before = git_out(["rev-parse", "HEAD"], path)
         res = self.supervisor.run(list(argv), cwd=path, env_allow=env_allow, log_path=log_path,
-                                  timeout=float(cfg.get("timeout_minutes", 30)) * 60)
+                                  timeout=float(cfg.get("timeout_minutes", 30)) * 60, parse_stdout=runner_usage)
         after = git_out(["rev-parse", "HEAD"], path)
         leftovers = git_out(["status", "--porcelain"], path)
         if leftovers:
@@ -667,6 +713,9 @@ class Conductor:
             run_git(["stash", "push", "--include-untracked", "-m", f"skills pass leftovers {unit_id}"], path,
                     check=False)
         self._keep_lease(run_id, force=True)  # the pass can outlast the lease; take it back before recording
+        self._record_extra_spend(run_id, unit_id, "skills_pass", runner, model, tier,
+                                 (res.get("parsed") or {}).get("cost_usd"),
+                                 res.get("error") or res.get("exit_code") != 0)
         record.update(status="ran" if res.get("exit_code") == 0 else f"exit {res.get('exit_code')}",
                       head_before=before, head_after=after,
                       commits=int(git_out(["rev-list", "--count", f"{before}..{after}"], path) or 0),
@@ -1224,7 +1273,9 @@ class Conductor:
         workspace = run["units"][unit_id]["workspace"]
         problems, repairable = self._handoff_problems(run, unit_id, doc, missing)
         if problems and repairable and self._can_repair_handoff((run_id, unit_id)):
-            doc, missing = self._repair_handoff(run_id, unit_id, workspace, problems, data)
+            repaired = self._repair_handoff(run_id, unit_id, workspace, problems, data)
+            if repaired is not None:  # None: the monthly cap refused the turn (issue #104)
+                doc, missing = repaired
         head = git_out(["rev-parse", "HEAD"], workspace["path"])
         if missing:
             evidence = R.failure_evidence(missing, handoff_problems=[missing],

@@ -449,8 +449,8 @@ lives in `integrations/launchd/`.
   the command that continues the drive. Before each later attempt the unit's branch receives the target's
   current tip (TEAM-DELIVERY v5 4.4).
 * `drive` with `agent <id>` records the OpenClaw agent that asked for the run as `requested_by_agent`, before
-  anything is dispatched. The run's author attempts and team turns (reviewers, QA verifier, product owners
-  and the other milestone roles) then count against that agent's `budget.monthly_usd_by_agent` (see
+  anything is dispatched. The run's author attempts, the handoff repair turns and the skills pass inside
+  them, and team turns (reviewers, QA verifier, product owners and the other milestone roles) then count against that agent's `budget.monthly_usd_by_agent` (see
   [routing.md](routing.md#monthly-caps-per-agent)). A team turn over the cap stops the unit or the drive
   with `agent_monthly_cap_exceeded`. A dry run records nothing, and a drive that names another agent than the
   recorded one is refused.

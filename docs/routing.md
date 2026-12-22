@@ -118,6 +118,8 @@ A run belongs to the agent in its metadata field `requested_by_agent`. The `driv
 
 The cap counts two kinds of spend: author attempts (each unit's `spend` entries) and team turns. A team turn is one paid call of a team role on the run's behalf: the PR, security, architect and designer reviewers and the QA verifier in the team review (`team/review.py`), and the milestone turns of `drive` (`team/drive.py`): the architect's plan check and drift check, the delivery lead, the practices steward and the product owners. Every turn is recorded in the run's `metadata.team_spend` (role, unit, provider, model, tier, `cost_usd`, `at`, and whether it ended in an error), including a re-ask after an unusable reply, a turn that failed and a turn on a fallback provider, because each of them can cost money. Only runs with `requested_by_agent` record team turns. `ecc plan-check` outside a drive belongs to no run and is not counted.
 
+Two paid runner calls inside an author attempt count the same way: the handoff repair turn (`Conductor._repair_handoff`) and the skills pass (`Conductor._run_skills_pass`). Each call is recorded in `metadata.team_spend` with role `handoff_repair` or `skills_pass`, the unit, provider, model, the unit's routing tier, `cost_usd` (the runner's reported `total_cost_usd`, or 0, which the tally then counts at `tier_costs` for that tier), `at` and `error`. Before each call the cap is checked, projected at `tier_costs` for the unit's tier. A refused repair is skipped (the unit's `handoff_repair` annotation carries `skipped` and `detail`), the attempt fails as with any unrepaired handoff, and the next assignment stops for the owner with `agent_monthly_cap_exceeded`. A refused skills pass is skipped with status `skipped: agent_monthly_cap_exceeded` and the attempt goes on to the gates.
+
 Before `Conductor.assign_unit` dispatches an author attempt for a capped agent, and before each team turn, the agent's author attempts and team turns of the current month are added up over all stored runs in the state directory:
 
 * Each assignment of an author attempt writes a `spend` entry on the unit, dated at dispatch, and the attempt counts in the month of that date. The conductor closes the entry when the attempt ends, however it ends: the runner finished, was cancelled, was stopped by a runner failure such as a sign-in or usage limit, or was stopped with `shared_git_state_changed`.
@@ -136,7 +138,6 @@ Known gaps:
 * The OpenClaw plugin does not set `requested_by_agent`, so the `drive` option is the only way to attribute a run ([#95](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/95)).
 * The cap check and the assignment of different runs are not one atomic step, so two drives that check in the same instant can still both pass.
 * A team turn counts only once it has ended and been recorded, so a turn still running is not yet counted.
-* The handoff repair turn and the skills pass inside an author attempt are paid runner calls that are not counted ([#104](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/104)).
 
 ## Circuit breaker
 
@@ -150,6 +151,7 @@ Known gaps:
 | assignment (`Conductor.assign_unit`) | `classify`, `EscalationController.next_action`, `select_runner`; the routing decision is validated and stored on the unit |
 | monthly cap (`Conductor.assign_unit`) | after `select_runner` and before the dispatch: the month's spend of the run's `requested_by_agent` against `budget.monthly_usd_by_agent` |
 | monthly cap (`TeamStep._turn`) | before each reviewer, QA, product owner or other team turn, the same check with the turn's projection; after the turn, its cost goes to `metadata.team_spend` |
+| monthly cap (`Conductor._repair_handoff`, `Conductor._run_skills_pass`) | before the handoff repair turn and the skills pass, the same check projected at `tier_costs` for the unit's tier; after the call, its cost goes to `metadata.team_spend` |
 | handoff | `validate_handoff(handoff, unit)` before the unit may enter `verifying` |
 | verification | `classify` again with the actual changed files and line counts |
 | review (`Conductor.select_reviewer`, `record_review`) | `select_reviewer` and `review_satisfies` against the re-derived classification |
