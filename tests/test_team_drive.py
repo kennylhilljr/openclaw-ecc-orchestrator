@@ -204,6 +204,13 @@ class DriveTests(DriveBase):
         self.assertTrue(res["ok"], json.dumps(res, indent=1, default=str)[:3000])
         self.assertEqual(self.m.load("r1")["units"]["alpha"]["last_reason"], "reconciled_from_queue")
 
+    def test_drive_start_skips_reconcile_when_nothing_is_queued(self):
+        from unittest import mock
+        drive = self.make(self.units2())
+        with mock.patch.object(self.c, "reconcile_merges") as rec:
+            self.assertIsNone(drive.reconcile())
+        rec.assert_not_called()
+
     def test_failed_recovery_stops_the_drive_before_any_work(self):
         from unittest import mock
         from openclaw_ecc_orchestrator.runs.envelope import check, envelope
