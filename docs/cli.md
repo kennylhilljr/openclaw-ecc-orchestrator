@@ -449,9 +449,11 @@ lives in `integrations/launchd/`.
   the command that continues the drive. Before each later attempt the unit's branch receives the target's
   current tip (TEAM-DELIVERY v5 4.4).
 * `drive` with `agent <id>` records the OpenClaw agent that asked for the run as `requested_by_agent`, before
-  anything is dispatched. The run's author attempts then count against that agent's
-  `budget.monthly_usd_by_agent` (see [routing.md](routing.md#monthly-caps-per-agent)). A dry run records
-  nothing, and a drive that names another agent than the recorded one is refused.
+  anything is dispatched. The run's author attempts and team turns (reviewers, QA verifier, product owners
+  and the other milestone roles) then count against that agent's `budget.monthly_usd_by_agent` (see
+  [routing.md](routing.md#monthly-caps-per-agent)). A team turn over the cap stops the unit or the drive
+  with `agent_monthly_cap_exceeded`. A dry run records nothing, and a drive that names another agent than the
+  recorded one is refused.
 * `drive` refuses a run whose plan file changed after `create-run` (same units in a new layout is not a
   change), before the architect's plan check. The stop names the file's plan sha and the next command:
   `create-run` with `replace` and the same run id while nothing was dispatched, otherwise a new run.

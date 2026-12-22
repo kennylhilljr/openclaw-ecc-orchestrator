@@ -3,6 +3,7 @@ the QA verifier, then the agent merge. Runs on a unit in `reviewing`."""
 
 import contextlib
 import fnmatch
+import logging
 import os
 import threading
 
@@ -11,6 +12,7 @@ from ..routing.selection import required_review, select_runner
 from ..runners.cli_adapters import SUBAGENT_LINE
 from ..runners.registry import PROFILES, model_family
 from ..runs import repair as R
+from ..runs.agent_budget import projected_attempt_usd, requested_by
 from ..runs import state as S
 from ..runs.envelope import check, envelope
 from ..runs.store import iso
@@ -23,7 +25,19 @@ from . import learning as L
 from . import personas as P
 from .rotation import Rotation
 
+log = logging.getLogger(__name__)
+
 SECURITY_SIGNALS = ("security", "auth", "secret", "credential", "crypto", "migration")
+
+
+class AgentCapRefused(Exception):
+    """A team turn would take the run's agent over its monthly cap (issue
+    #94). `reason` and `detail` are the conductor's needs_user reason and
+    detail; `warnings` names entries that could not be priced."""
+
+    def __init__(self, reason, detail, warnings=()):
+        super().__init__(f"{reason}: {detail}")
+        self.reason, self.detail, self.warnings = reason, detail, list(warnings)
 
 
 def matches(path, patterns):
@@ -64,7 +78,8 @@ class TeamStep:
                             risk=risk, breaker=self.c.breaker, now=self.clock(), large_context=True,
                             exclude_runners=[author_runner] if author_runner else [],
                             exclude_families=[author_family] if strict and author_family else [])
-        return sel.candidates
+        # The tier prices a turn without a reported cost in the monthly tally.
+        return [dict(cand, tier=tier) for cand in sel.candidates]
 
     @contextlib.contextmanager
     def _lease_kept(self, run_id):
@@ -97,8 +112,52 @@ class TeamStep:
             keep(run_id, force=True)
 
     def _turn(self, role, choice, prompt, cwd, writable, run_id, unit_id, timeout):
+        """One paid turn. Checked against the run agent's monthly cap first
+        (raises AgentCapRefused) and recorded in the run afterwards, whatever
+        its outcome: a re-ask, an error and a fallback provider all spend."""
+        self._check_agent_cap(role, choice, run_id)
         with self._lease_kept(run_id):
-            return self._turn_unkept(role, choice, prompt, cwd, writable, run_id, unit_id, timeout)
+            turn = self._turn_unkept(role, choice, prompt, cwd, writable, run_id, unit_id, timeout)
+        self._record_spend(role, choice, turn, run_id, unit_id)
+        return turn
+
+    def _projected_turn_usd(self, choice):
+        """A turn is projected at the larger of the provider's per-token
+        (catalog) estimate and `tier_costs` for its tier. Configured
+        runner_costs are routing weights, not dollars, so they do not count."""
+        estimate = choice.get("estimated_cost_usd") if choice.get("cost_source") == "catalog" else None
+        return projected_attempt_usd(estimate, choice.get("tier"), getattr(self.c, "tier_costs", None) or {})
+
+    def _stored_run(self, run_id):
+        """The run document, or None for a consult keyed by something other
+        than a stored run (`ecc plan-check` uses `plan-check-<sha>`)."""
+        store = getattr(self.c.manager, "store", None)
+        if store is None or not store.exists(run_id):
+            return None
+        return self.c.manager.load(run_id)
+
+    def _check_agent_cap(self, role, choice, run_id):
+        check_cap = getattr(self.c, "agent_cap_refusal", None)
+        run = self._stored_run(run_id) if check_cap is not None else None
+        if run is None:
+            return
+        refusal, warnings = check_cap(run, self._projected_turn_usd(choice), what=f"{role} turn")
+        if refusal:
+            raise AgentCapRefused(refusal[0], refusal[1], warnings)
+
+    def _record_spend(self, role, choice, turn, run_id, unit_id):
+        run = self._stored_run(run_id)
+        if run is None or requested_by(run) is None:
+            return  # an unattributed run counts toward no cap (docs/routing.md)
+        cost = turn.get("cost_usd")
+        entry = {"role": role, "unit_id": unit_id, "provider": choice["runner"],
+                 "model": turn.get("model") or choice.get("model"), "tier": choice.get("tier"),
+                 "cost_usd": float(cost) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else 0.0,
+                 "error": bool(turn.get("error")), "at": iso(self.clock())}
+        res = self.c.manager.record_team_spend(run_id, self.c.id, entry)
+        if not res.get("ok"):
+            log.warning("run %s: %s turn by %s not recorded for the monthly cap: %s", run_id, role,
+                        choice["runner"], "; ".join(str(c.get("detail")) for c in res.get("checks") or []))
 
     def _turn_unkept(self, role, choice, prompt, cwd, writable, run_id, unit_id, timeout):
         if PROFILES[choice["runner"]].kind == "coding_cli":
@@ -206,6 +265,22 @@ class TeamStep:
 
     # == the step ==
     def run(self, run_id, unit_id):
+        record = {}
+        try:
+            return self._run(run_id, unit_id, record)
+        except AgentCapRefused as exc:
+            if record.get("reviews") or record.get("verification"):
+                self.c.manager.annotate_unit(run_id, self.c.id, unit_id, "team", record)
+            unit = self.c.manager.load(run_id)["units"][unit_id]
+            head = ((unit.get("annotations") or {}).get("verification") or {}).get("head")
+            # `ecc resume` sends a unit refused here back to the team review, not to its author.
+            self.c.manager.annotate_unit(run_id, self.c.id, unit_id, "agent_cap",
+                                         {"stage": "review", "head": head, "at": iso(self.clock())})
+            res = self.c._needs_user(run_id, unit_id, exc.reason, exc.detail, "team.review")
+            res["warnings"] = list(res.get("warnings") or []) + exc.warnings
+            return res
+
+    def _run(self, run_id, unit_id, record):
         op = "team.review"
         c = self.c
         run = c.manager.load(run_id)
@@ -227,7 +302,7 @@ class TeamStep:
         pack, tokens = E.unit_pack(repo, ws["path"], base, head, punit, verification,
                                     plan_units=run["plan"]["units"])
         rotation = self.rotation(run_id)
-        record = {"head": head, "reviews": [], "verification": None, "merge": None}
+        record.update({"head": head, "reviews": [], "verification": None, "merge": None})
 
         def save():
             c.manager.annotate_unit(run_id, c.id, unit_id, "team", record)
