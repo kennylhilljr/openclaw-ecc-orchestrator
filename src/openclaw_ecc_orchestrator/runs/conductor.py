@@ -588,13 +588,11 @@ class Conductor:
         key = (run_id, unit_id)
         run = self.manager.load(run_id)
         routing = run["units"][unit_id].get("routing") or {}
-        refusal, warnings = self._extra_call_refusal(run, routing.get("tier"), "handoff repair turn")
+        refusal, _ = self._extra_call_refusal(run, routing.get("tier"), "handoff repair turn")  # warnings logged
         if refusal:
             record = {"problems": problems[:20], "at": iso(self.clock()), "skipped": refusal[0],
                       "detail": refusal[1]}
             data["handoff_repair"] = record
-            if warnings:
-                data.setdefault("warnings", []).extend(warnings)
             self.manager.annotate_unit(run_id, self.id, unit_id, "handoff_repair", record)
             return None
         with self._lock:
@@ -606,6 +604,7 @@ class Conductor:
         argv = fill_handoff_tokens([prompt if a == R.REPAIR_PROMPT_TOKEN else a for a in template], handoff_path)
         self._emit("unit.handoff_repair", run_id, unit_id, {"problems": problems[:10]})
         record = {"problems": problems[:20], "at": iso(self.clock())}
+        result = None
         try:
             handle = self.supervisor.start(argv, cwd=workspace["path"], env_allow=self.runner_env_allow,
                                            extra_env={HANDOFF_ENV: handoff_path, UNIT_ENV: unit_id},
@@ -622,12 +621,13 @@ class Conductor:
                         self._keep_lease(run_id)
             record.update(exit_code=result.get("exit_code"), duration_s=result.get("duration_s"),
                           error=result.get("error"))
+        except (OSError, TypeError, ValueError) as exc:
+            record["error"] = f"{type(exc).__name__}: {exc}"
+        if result is not None:  # the turn ran (a launch error starts nothing to pay for)
             self._record_extra_spend(run_id, unit_id, "handoff_repair", routing.get("runner"),
                                      routing.get("model"), routing.get("tier"),
                                      (result.get("parsed") or {}).get("cost_usd"),
                                      result.get("error") or result.get("exit_code") != 0)
-        except (OSError, TypeError, ValueError) as exc:
-            record["error"] = f"{type(exc).__name__}: {exc}"
         doc, missing = self._read_handoff(key, None)
         record["handoff_found"] = missing is None
         data["handoff_repair"] = record
@@ -656,13 +656,11 @@ class Conductor:
             return None
         record = {"runner": runner, "author": author, "attempt": unit.get("attempts"), "at": iso(self.clock())}
         tier = (unit.get("routing") or {}).get("tier")
-        refusal, warnings = self._extra_call_refusal(run, tier, "skills pass")
+        refusal, _ = self._extra_call_refusal(run, tier, "skills pass")  # warnings already logged
         if refusal:  # the pass is skipped and the gates judge the attempt (issue #104)
             record["status"] = f"skipped: {refusal[0]}"
             record["detail"] = refusal[1]
             self.manager.annotate_unit(run_id, self.id, unit_id, "skills_pass", record)
-            for note in warnings:
-                log.warning(note)
             return record
         plan_unit = self.manager.plan_unit(run, unit_id)
         files = list((plan_unit.get("scope") or {}).get("files") or [])
