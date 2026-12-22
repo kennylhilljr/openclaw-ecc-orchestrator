@@ -75,7 +75,7 @@ class SkillsPassCapTests(DriveBase):
         missing = os.path.join(self.tmp, "no-such-runner")
         m = self.start(argv=lambda prompt, path: [missing])
         run = m.load("r1")
-        self.assertNotEqual(run["units"]["alpha"]["annotations"]["skills_pass"]["status"], "ran")
+        self.assertTrue(run["units"]["alpha"]["annotations"]["skills_pass"]["status"].startswith("exit "))
         self.assertEqual(self.entries(run), [])
 
     def test_unattributed_run_records_no_spend(self):

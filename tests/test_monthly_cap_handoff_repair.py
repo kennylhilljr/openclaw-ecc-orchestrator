@@ -87,6 +87,17 @@ class HandoffRepairCapTests(RepairBase):
         self.assertEqual(self.repair_prompts(), [])
         self.assertEqual(self.repair_entries(), [])
 
+    def test_repair_turn_that_never_launched_records_no_spend(self):
+        self.make_capped()
+        self.ok(self.c.assign_unit("r1", "u1"))
+        self.ok(self.c.start_unit("r1", "u1", [PY, self.script, "badhandoff", "a.txt=1"],
+                                  repair_argv=[os.path.join(self.tmp, "no-such-runner"), R.REPAIR_PROMPT_TOKEN]))
+        self.c.wait_unit("r1", "u1")
+        record = self.unit()["annotations"]["handoff_repair"]
+        self.assertNotIn("skipped", record)
+        self.assertTrue(record.get("error"))
+        self.assertEqual(self.repair_entries(), [])
+
     def test_unattributed_run_records_no_spend(self):
         self.make_capped(metadata=False)
         self.attempt()
