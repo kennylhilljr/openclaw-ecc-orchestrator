@@ -846,6 +846,10 @@ def plan_drive(ctx):
     if missing:
         fail(op, "team_personas_present", "team.json assigns personas the repository does not define: "
              + ", ".join(os.path.join(*PERSONA_DIR, n + ".md") for n in missing))
+    requested_by = (run.get("metadata") or {}).get("requested_by_agent")
+    if a.agent and requested_by and a.agent != requested_by:
+        fail(op, "requested_by_agent_unchanged",
+             f"run {a.run_id} was requested by {requested_by}; this drive names {a.agent}")
     budget = ((run.get("policy") or {}).get("budget") or {})
     max_cost = a.max_cost_usd if a.max_cost_usd is not None else budget.get("max_cost_usd_total")
     states = {}
@@ -854,6 +858,7 @@ def plan_drive(ctx):
     doc = base_doc(op, run_id=a.run_id, unit_states=states, merge_approval=team["merge_approval"],
                    milestone=(team.get("milestone") or {}).get("name"), max_cost_usd=max_cost,
                    max_hours=a.max_hours, run_plan_sha256=run["plan_sha256"], push=False,
+                   requested_by_agent=a.agent or requested_by,
                    test_runner=bool(a.runner_command_argv))
     return Plan(doc, extra={"policy": run.get("policy"), "team": team})
 
@@ -865,6 +870,11 @@ def execute_drive(ctx, plan):
     from ..team.review import TeamStep
     doc = plan.doc
     c = ctx.rt.conductor(plan.extra["policy"], "drive")
+    if doc["requested_by_agent"]:
+        res = c.manager.set_requested_by_agent(doc["run_id"], c.id, doc["requested_by_agent"])
+        if not res["ok"]:
+            res["operation"] = "drive"
+            return res
     supervisor = Supervisor(clock=ctx.clock)
     step = TeamStep(c, plan.extra["team"], state_dir=ctx.cfg.state_dir, worktree_root=ctx.cfg.worktree_root,
                     logs_dir=ctx.cfg.logs_dir, supervisor=supervisor, clock=ctx.clock)

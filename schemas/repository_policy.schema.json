@@ -52,6 +52,17 @@
         "max_minutes_per_unit": {
           "minimum": 0,
           "type": "number"
+        },
+        "monthly_usd_by_agent": {
+          "additionalProperties": {
+            "minimum": 0,
+            "type": "number"
+          },
+          "description": "Optional USD cap per OpenClaw agent id and calendar month (UTC). Counts the author attempts of runs whose metadata.requested_by_agent names the agent.",
+          "propertyNames": {
+            "pattern": "^[a-z0-9][a-z0-9_-]*$"
+          },
+          "type": "object"
         }
       },
       "required": [

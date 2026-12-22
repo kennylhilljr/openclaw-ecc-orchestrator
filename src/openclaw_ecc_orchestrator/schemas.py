@@ -32,6 +32,9 @@ from .tasks.scope import path_in_scope, unsafe_path_reason
 SCHEMA_VERSION = "1.0"
 ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
 _ID_RE = re.compile(ID_PATTERN)
+# OpenClaw agent ids. Only the syntax can be checked: the orchestrator does not
+# read the Gateway config.
+AGENT_ID_PATTERN = r"^[a-z0-9][a-z0-9_-]*$"
 _ENV_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,127}$")
 _SHA_RE = re.compile(r"^[0-9a-f]{7,64}$")
 
@@ -211,6 +214,10 @@ DOCUMENT_SPECS: dict[str, dict] = {
 def _show(value: Any) -> str:
     text = redact_text(repr(value))
     return text if len(text) <= 80 else text[:77] + "..."
+
+
+def valid_agent_id(value: Any) -> bool:
+    return isinstance(value, str) and re.fullmatch(AGENT_ID_PATTERN, value) is not None
 
 
 def _is_int(value: Any) -> bool:
@@ -585,8 +592,20 @@ def validate_repository_policy(doc: Any) -> ValidationReport:
     _require_keys(budget, "budget", DOCUMENT_SPECS["repository_policy"]["nested_required"]
                   ["budget"], report)
     for name, value in budget.items():
+        if name == "monthly_usd_by_agent":
+            continue
         if not (_is_num(value) and value >= 0):
             report.error("budget.%s must be a non-negative number" % _show(name))
+    if "monthly_usd_by_agent" in budget:
+        caps = budget["monthly_usd_by_agent"]
+        if not isinstance(caps, dict):
+            report.error("budget.monthly_usd_by_agent must be an object")
+        else:
+            for agent, value in caps.items():
+                if not valid_agent_id(agent):
+                    report.error("budget.monthly_usd_by_agent has invalid agent id %s" % _show(agent))
+                if not (_is_num(value) and value >= 0):
+                    report.error("budget.monthly_usd_by_agent.%s must be a non-negative number" % _show(agent))
 
     prefs = doc.get("model_preferences")
     if "model_preferences" in doc:
@@ -1182,6 +1201,12 @@ def _repository_policy_schema() -> dict:
                     "max_cost_usd_per_unit": {"type": "number", "minimum": 0},
                     "max_cost_usd_total": {"type": "number", "minimum": 0},
                     "max_minutes_per_unit": {"type": "number", "minimum": 0},
+                    "monthly_usd_by_agent": {
+                        "type": "object",
+                        "propertyNames": {"pattern": AGENT_ID_PATTERN},
+                        "additionalProperties": {"type": "number", "minimum": 0},
+                        "description": "Optional USD cap per OpenClaw agent id and calendar month (UTC). Counts the author attempts of runs whose metadata.requested_by_agent names the agent.",
+                    },
                 },
             },
             "model_preferences": {

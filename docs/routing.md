@@ -99,6 +99,40 @@ controller.to_record() -> dict
 
 Actions are `attempt`, `repair`, `escalate`, `stop` and `done`. The controller starts at `chosen_tier` and allows `budget.attempts` per tier (capped at 2: one implementation plus one repair). It escalates one tier only after an objective failure, and never past `maximum_tier`. When another attempt at the current tier would push that tier's spend above one attempt at the next tier, it escalates instead of retrying cheaply. It stops when the cost budget (the tighter of the unit budget and the policy ceiling) is spent, or when the next attempt's projected cost does not fit. The time budget (`budget.minutes`, tightened by the policy's `max_minutes_per_unit`) is advisory: an attempt past it is marked `over_time_budget` in the history and never stops the unit; while a runner works past it the conductor emits `long_running` attention events instead (see [runtime.md](runtime.md#health-monitoring-instead-of-wall-clock-kills)). Escalation records carry `from_tier`, `to_tier`, `reason`, `attempts`, `elapsed_seconds`, `spent_usd`, aggregated `usage`, `target_runner` and `target_model` (filled from the first attempt at the new tier).
 
+## Monthly caps per agent
+
+The repository policy can cap what each OpenClaw agent spends per calendar month (UTC). Options below are written without their two leading hyphens, as in [cli.md](cli.md).
+
+```json
+"budget": {
+  "max_cost_usd_per_unit": 5,
+  "max_cost_usd_total": 50,
+  "max_minutes_per_unit": 60,
+  "monthly_usd_by_agent": {"main": 0.47, "worker": 10}
+}
+```
+
+The keys are OpenClaw agent ids and the values are non-negative USD amounts. Only the syntax of an id is checked (`^[a-z0-9][a-z0-9_-]*$`), because the orchestrator does not read the Gateway config; a misspelled id caps nobody. A run keeps the policy it was created with, so a changed cap applies to runs created (or replaced) afterwards.
+
+A run belongs to the agent in its metadata field `requested_by_agent`. The `drive` option `agent <id>` sets it before anything is dispatched, and it stays set for later drives and when the plan is replaced. A dry run does not set it. A drive that names another agent than the recorded one is refused with `requested_by_agent_unchanged`. A run without `requested_by_agent` has no cap and counts toward none.
+
+Before `Conductor.assign_unit` dispatches an author attempt for a capped agent, it adds up the agent's attempts of the current month over all stored runs in the state directory:
+
+* An attempt counts in the month of its `at` timestamp. Attempts recorded before `at` existed count in the month their run was created.
+* An attempt with a recorded cost counts at that cost. An attempt without one (`cost_usd` missing or 0) counts at the configured `tier_costs` for its tier, or at 0 with a logged warning when the tier has no estimate.
+* The next attempt is projected at the larger of the selected runner's `estimated_cost_usd` and `tier_costs` for the tier.
+
+When the month to date plus the projection exceeds the cap, the unit goes to `needs_user` with reason `agent_monthly_cap_exceeded`; the detail names the agent, the cap, the month, the spend and the projection. When a stored run cannot be loaded, the unit goes to `needs_user` with reason `agent_spend_unavailable`, because skipping the run would undercount the month. After the cause is gone (a new month, a repaired run), `resume` sends the unit back to `ready`.
+
+Codex reports no cost, so its attempts are recorded at the handoff's `usage.cost_usd` or 0, and the escalation controller uses `tier_costs` only to project the next attempt. Counting past attempts at the estimate happens only in this monthly tally; recorded costs and the per unit budgets do not change.
+
+Known gaps:
+
+* The cap covers only author attempts dispatched by the orchestrator, not interactive OpenClaw turns.
+* Reviewer, QA and product owner invocations are not counted ([#94](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/94)).
+* The OpenClaw plugin does not set `requested_by_agent`, so the `drive` option is the only way to attribute a run ([#95](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/95)).
+* An attempt counts once its outcome is in the unit's escalation record. One that is still running, was cancelled, or was stopped before that point is not counted, so drives running at the same time can pass the cap together.
+
 ## Circuit breaker
 
 `CircuitBreaker(failure_threshold, cooldown_seconds, clock)` or `CircuitBreaker.from_policy(policy, clock)`. After `failure_threshold` consecutive failed attempts a provider's breaker opens for `cooldown_seconds`; it then goes half open, where one failure reopens it and one success closes it. Provider names are normalised. Pass the breaker to `select_runner` to skip open providers, and to `EscalationController` to record outcomes automatically.
@@ -109,6 +143,7 @@ Actions are `attempt`, `repair`, `escalate`, `stop` and `done`. The controller s
 | :- | :- |
 | `create_run` | `validate_work_unit` for every unit, `validate_repository_policy` for the policy |
 | assignment (`Conductor.assign_unit`) | `classify`, `EscalationController.next_action`, `select_runner`; the routing decision is validated and stored on the unit |
+| monthly cap (`Conductor.assign_unit`) | after `select_runner` and before the dispatch: the month's spend of the run's `requested_by_agent` against `budget.monthly_usd_by_agent` |
 | handoff | `validate_handoff(handoff, unit)` before the unit may enter `verifying` |
 | verification | `classify` again with the actual changed files and line counts |
 | review (`Conductor.select_reviewer`, `record_review`) | `select_reviewer` and `review_satisfies` against the re-derived classification |

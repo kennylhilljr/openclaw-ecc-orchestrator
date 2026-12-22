@@ -38,6 +38,7 @@ and is never cancelled for it.
 import contextlib
 import copy
 import json
+import logging
 import os
 import threading
 import time
@@ -58,6 +59,7 @@ from ..worktrees.git import git_out, rev_exists, run_git
 from ..worktrees.shared_skills import SharedSkillsError, dirty_shared_skills, init_shared_skills
 from . import repair as R
 from . import state as S
+from .agent_budget import month_key, month_to_date_usd, projected_attempt_usd, requested_by
 from .envelope import SCHEMA_VERSION, check, envelope
 from .store import StoreError, iso
 
@@ -66,6 +68,8 @@ try:  # provided by the worktrees package; optional until it lands
     DEFAULT_GIT_STATE_GUARD = (snapshot_shared_git_state, diff_shared_git_state)
 except ImportError:  # pragma: no cover - depends on the installed tree
     DEFAULT_GIT_STATE_GUARD = None
+
+log = logging.getLogger(__name__)
 
 MAX_PROGRESS_EVENTS = 200
 MAX_HANDOFF_BYTES = 256 * 1024
@@ -344,6 +348,43 @@ class Conductor:
                         required_user_actions=[{"kind": "resolve_needs_user", "run_id": run_id, "unit_id": unit_id,
                                                 "detail": detail}])
 
+    def _agent_cap_refusal(self, run, tier, selection):
+        """`(reason, detail)` when the next attempt would take the run's agent
+        over its monthly cap, or when this month's spend cannot be read in
+        full; None when the dispatch may go ahead."""
+        agent = requested_by(run)
+        caps = ((self.policy or {}).get("budget") or {}).get("monthly_usd_by_agent") or {}
+        if not isinstance(agent, str) or agent not in caps:
+            return None
+        month, spent, warnings, unreadable = month_key(self.clock()), 0.0, [], []
+        store = self.manager.store
+        for rid in store.list_runs():
+            # A directory with neither a snapshot nor events holds no run:
+            # taking the lock of an unknown run id leaves one behind.
+            if not store.exists(rid):
+                continue
+            try:
+                usd, notes = month_to_date_usd([self.manager.load(rid)], agent, month, self.tier_costs)
+            except Exception as exc:  # never skip a run: that would undercount the month
+                unreadable.append((rid, f"{type(exc).__name__}: {exc}"))
+                continue
+            spent += usd
+            warnings += notes
+        if unreadable:
+            return "agent_spend_unavailable", (
+                f"agent {agent} has a monthly cap, but its spend for {month} cannot be read: "
+                f"{', '.join(rid for rid, _ in unreadable)} failed to load ({unreadable[0][1]}); "
+                "repair or remove these runs, then resume the unit")
+        for note in warnings:
+            log.warning(note)
+        projected = projected_attempt_usd(selection.estimated_cost_usd, tier, self.tier_costs)
+        cap = float(caps[agent])
+        if spent + projected > cap + 1e-9:
+            return "agent_monthly_cap_exceeded", (
+                f"agent {agent} monthly cap {cap:.2f} USD for {month}: month to date {spent:.4f} USD plus "
+                f"projected {projected:.4f} USD exceeds the cap")
+        return None
+
     def assign_unit(self, run_id, unit_id, worker_id=None, *, large_context=False):
         """Route and assign a ready unit: classify, take the tier from the
         escalation controller, select the cheapest eligible certified runner,
@@ -368,6 +409,9 @@ class Conductor:
                                   large_context=large_context)
         if not selection.ok:
             return self._needs_user(run_id, unit_id, "no_eligible_runner", "; ".join(selection.reasons), op)
+        refusal = self._agent_cap_refusal(run, tier, selection)
+        if refusal:
+            return self._needs_user(run_id, unit_id, refusal[0], refusal[1], op)
         routing = {"tier": tier, "runner": selection.runner, "provider": selection.provider,
                    "model": selection.model, "family": selection.family,
                    "estimated_cost_usd": selection.estimated_cost_usd, "escalation": action}
@@ -387,7 +431,7 @@ class Conductor:
         routing = run["units"][unit_id].get("routing") or {}
         nxt = ctrl.record(AttemptOutcome(passed=passed, objective_failure=objective, cost_usd=max(0.0, cost_usd),
                                          runner=routing.get("runner"), provider=routing.get("provider"),
-                                         model=routing.get("model"), reason=reason))
+                                         model=routing.get("model"), reason=reason, at=iso(self.clock())))
         self.manager.annotate_unit(run_id, self.id, unit_id, "escalation", ctrl.to_record())
         if nxt["action"] == "stop":
             state = self.manager.load(run_id)["units"][unit_id]["state"]
