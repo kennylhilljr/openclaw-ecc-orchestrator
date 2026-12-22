@@ -96,6 +96,7 @@ VARIANTS = {
     ("cleanup", "ignored"): "refused",
     ("cleanup", "both"): "refused",
     ("resume", "needs_user"): False,
+    ("reconcile", "queued_for_merge"): False,
     ("approvals.approve", "pending"): False,
     ("approvals.reject", "pending"): False,
 }
@@ -385,6 +386,28 @@ class Fixtures(GatedContractBase):
         self.dispatch("alpha", "alpha.txt=a", mode="fail")
         self.stop("alpha")
         return {"cmd": ("resume", "--run-id", self.RUN_ID, "--unit", "alpha")}
+
+    def fx_reconcile_queued_for_merge(self):
+        """Issue #93: the queue merged alpha but the run update after it failed."""
+        from unittest import mock
+        from openclaw_ecc_orchestrator.runs.envelope import check, envelope
+        from openclaw_ecc_orchestrator.runs.manager import RunManager
+        cmd = self._merge_ready()
+        ctx, _op = self.context(*cmd)
+        run = ctx.rt.manager.load(self.RUN_ID)
+        self.assertTrue(ctx.rt.manager.acquire_lease(self.RUN_ID, ctx.cfg.conductor_id)["ok"])
+        c = ctx.rt.conductor(run.get("policy"), "merge")
+        self.assertTrue(c.enqueue_merge(self.RUN_ID, "alpha")["ok"])
+        failed = envelope("unit.complete_merge", ok=False, checks=[check("lease_held", False, "lease expired")])
+        with mock.patch.object(RunManager, "complete_merge", return_value=failed):
+            self.assertEqual(c.process_merge_queue()["data"]["status"], "merged")
+        self.assertEqual(self.unit("alpha")["state"], "queued_for_merge")
+        return {"cmd": ("reconcile", "--run-id", self.RUN_ID), "check": self.check_reconcile}
+
+    def check_reconcile(self, result):
+        self.assertTrue(result["ok"], json.dumps(result, indent=1, default=str)[:3000])
+        self.assertEqual(result["data"]["reconciled"], ["alpha"])
+        self.assertEqual(self.unit("alpha")["state"], "merged")
 
     def fx_approvals_approve_pending(self):
         _head, request_id = self.to_review("alpha")

@@ -361,6 +361,23 @@ gate ran and every gate passed.
   fast forward the target locally. If the target is checked out, the fast
   forward runs in that checkout (which must be clean); otherwise the ref is
   updated with compare and swap. Nothing is pushed.
+* Run state after processing: the queue saves its history record under the
+  queue lock first; `Conductor.process_merge_queue` then records the `merge`
+  annotation and the resulting transition in one run mutation
+  (`RunManager.complete_merge`), so the run never holds one without the other.
+  When that mutation fails (lost lease, crash, lock contention) the result is
+  unsuccessful, keeps the merge data and rollback checkpoint, and asks for
+  `ecc reconcile`. `Conductor.reconcile_merges` reads one queue snapshot,
+  releases the queue lock, then under the run lock and lease moves each
+  `queued_for_merge` unit with a matching `merged` record (same run, unit,
+  plan hash, branch and verified head; valid `verified_head` and
+  `merged_commit`; no conflicting records; not still queued) to `merged` with
+  reason `reconciled_from_queue`, promoting its dependents. It never merges or
+  consumes an approval, and running it again changes nothing. `ecc drive`
+  calls it at start and again when a queued unit finds the queue empty
+  (issue #93: rm-m1f M1-14 stayed `queued_for_merge` after the queue merged it;
+  operators repair such a run with `ecc reconcile` against their configured
+  state).
 
 ## Conductor facade
 

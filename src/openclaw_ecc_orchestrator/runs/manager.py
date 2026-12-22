@@ -87,6 +87,73 @@ def _apply_event(doc, event):
     return doc
 
 
+# Fields of a merge queue result that are kept on the unit as its `merge` annotation.
+MERGE_SUMMARY_KEYS = ("status", "merged_commit", "previous_commit", "conflicts", "detail", "shared_skills_commit")
+RECONCILED_REASON = "reconciled_from_queue"
+_HEX = set("0123456789abcdef")
+
+
+def _is_sha(value):
+    return isinstance(value, str) and len(value) >= 40 and set(value) <= _HEX
+
+
+def merge_evidence(run, records, still_queued=()):
+    """Match merge queue history to the run's units in `queued_for_merge`.
+
+    A record counts only when its status is `merged` and its run, unit, plan
+    hash, branch and `verified_head` equal the run id, the unit id, the run's
+    plan hash, the unit's workspace branch and its recorded verification head,
+    and both `verified_head` and `merged_commit` are commit ids. The merged
+    commit may differ from the verified head (a merge commit). Identical
+    duplicates are one record; records that disagree on the merged commit are
+    rejected. A unit that is still an item in the queue is never reconciled.
+    Returns (matches, rejected): matches maps unit id to its record, rejected
+    lists {unit_id, reasons} for units whose merged records failed a check.
+    """
+    run_id = run.get("run_id")
+    still = set(still_queued or ())
+    matches, rejected = {}, []
+    for uid in sorted(run["units"]):
+        unit = run["units"][uid]
+        if unit["state"] != S.QUEUED_FOR_MERGE:
+            continue
+        candidates = [r for r in records or [] if isinstance(r, dict) and r.get("status") == "merged"
+                      and r.get("run_id") == run_id and r.get("unit_id") == uid]
+        if not candidates:
+            continue
+        if uid in still:
+            rejected.append({"unit_id": uid, "reasons": ["unit is still an item in the merge queue"]})
+            continue
+        branch = (unit.get("workspace") or {}).get("branch")
+        head = ((unit.get("annotations") or {}).get("verification") or {}).get("head")
+        good, reasons = [], []
+        for record in candidates:
+            failed = []
+            if record.get("plan_sha256") != run.get("plan_sha256"):
+                failed.append(f"plan_sha256 {record.get('plan_sha256')!r} is not the run's")
+            if not branch or record.get("branch") != branch:
+                failed.append(f"branch {record.get('branch')!r} is not the unit's {branch!r}")
+            if not _is_sha(head):
+                failed.append(f"unit has no verified head ({head!r})")
+            elif record.get("verified_head") != head:
+                failed.append(f"verified_head {record.get('verified_head')!r} is not the unit's {head!r}")
+            if not _is_sha(record.get("merged_commit")):
+                failed.append(f"merged_commit {record.get('merged_commit')!r} is not a commit id")
+            if failed:
+                reasons.extend(r for r in failed if r not in reasons)
+            else:
+                good.append(record)
+        if not good:
+            rejected.append({"unit_id": uid, "reasons": reasons})
+            continue
+        commits = sorted({r["merged_commit"] for r in good})
+        if len(commits) > 1:
+            rejected.append({"unit_id": uid, "reasons": ["conflicting merged records: " + ", ".join(commits)]})
+            continue
+        matches[uid] = good[-1]
+    return matches, rejected
+
+
 def _action(kind, run_id, unit_id=None, detail=""):
     return {"kind": kind, "run_id": run_id, "unit_id": unit_id, "detail": detail}
 
@@ -684,6 +751,50 @@ class RunManager:
             self._unit(run, unit_id)["annotations"][key] = copy.deepcopy(value)
             self._touch(run, tx, unit_id)
         return self._mutate(run_id, "unit.annotate", conductor_id, fn)
+
+    def complete_merge(self, run_id, conductor_id, unit_id, summary, target=None, reason=None):
+        """Record a processed queue item on its unit: the `merge` annotation and
+        the resulting transition land in one event under the run lock and
+        lease, so a run never holds one without the other."""
+        def fn(run, tx):
+            unit = self._unit(run, unit_id)
+            unit["annotations"]["merge"] = copy.deepcopy(summary)
+            if target:
+                try:
+                    S.check_transition(unit["state"], target)
+                except S.IllegalTransition as exc:
+                    # The unit moved on while queued (cancelled, for example):
+                    # keep the queue's result on it and report the refusal.
+                    self._touch(run, tx, unit_id)
+                    return {"ok": False, "checks": [check("merge_transition_legal", False, str(exc))],
+                            "data": {"unit_id": unit_id, "state": unit["state"]}}
+                self._set_state(run, tx, unit_id, target, conductor_id, reason)
+            else:
+                self._touch(run, tx, unit_id)
+            return {"data": {"unit_id": unit_id, "state": unit["state"]}}
+        return self._mutate(run_id, "unit.complete_merge", conductor_id, fn)
+
+    def reconcile_merges(self, run_id, conductor_id, records, still_queued=(), dry_run=False):
+        """Move each `queued_for_merge` unit that the merge queue history
+        records as merged (see `merge_evidence`) to `merged` with reason
+        `reconciled_from_queue`, evidence checked again under the run lock.
+        Running it again changes nothing. Evidence that fails a check is
+        reported and leaves the unit as it is."""
+        def fn(run, tx):
+            matches, rejected = merge_evidence(run, records, still_queued)
+            for uid in sorted(matches):
+                record = matches[uid]
+                summary = {k: copy.deepcopy(record.get(k)) for k in MERGE_SUMMARY_KEYS}
+                summary.update(status="merged", reconciled_from_queue=True, processed_at=record.get("processed_at"))
+                self._unit(run, uid)["annotations"]["merge"] = summary
+                self._set_state(run, tx, uid, S.MERGED, conductor_id, reason=RECONCILED_REASON)
+            warnings = [f"{r['unit_id']}: merged record not used: {'; '.join(r['reasons'])}" for r in rejected]
+            return {"warnings": warnings,
+                    "checks": [check("merge_evidence_checked", True,
+                                     f"{len(matches)} reconciled, {len(rejected)} rejected")],
+                    "data": {"reconciled": sorted(matches), "rejected": rejected,
+                             "merged_commits": {u: r["merged_commit"] for u, r in matches.items()}}}
+        return self._mutate(run_id, "run.reconcile_merges", conductor_id, fn, dry_run)
 
     def record_usage(self, run_id, conductor_id, unit_id, minutes, cost_usd=0.0):
         def fn(run, tx):

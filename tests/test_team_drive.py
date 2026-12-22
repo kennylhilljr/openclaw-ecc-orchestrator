@@ -165,6 +165,66 @@ class DriveTests(DriveBase):
         self.assertIn("Owner registers the hook in .claude/settings.json after merge.", prompt)
         self.assertIn("description is its approved contract", prompt)
 
+    # Issue #93: the queue merged a unit but the run update after it failed (rm-m1f M1-14).
+    def merged_but_still_queued(self):
+        from unittest import mock
+        from openclaw_ecc_orchestrator.runs.envelope import check, envelope
+        from openclaw_ecc_orchestrator.runs.manager import RunManager
+        drive = self.make(self.units2())
+        self.ok(drive.dispatch("alpha"))
+        original = RunManager.complete_merge
+        failed = envelope("unit.complete_merge", ok=False, checks=[check("lease_held", False, "lease expired")])
+
+        def flaky(manager, run_id, cid, uid, summary, target=None, reason=None):
+            if target == "merged":
+                return failed
+            return original(manager, run_id, cid, uid, summary, target, reason)
+
+        with mock.patch.object(RunManager, "complete_merge", flaky):
+            drive.step.run("r1", "alpha")
+        self.assertEqual(self.m.load("r1")["units"]["alpha"]["state"], "queued_for_merge")
+        self.assertEqual([h["status"] for h in self.c.queue.state()["history"]], ["merged"])
+        self.dispatched = []
+        return drive
+
+    def test_drive_start_recovers_a_merged_unit_before_choosing_work(self):
+        drive = self.merged_but_still_queued()
+        res = drive.go()
+        self.assertTrue(res["ok"], json.dumps(res, indent=1, default=str)[:3000])
+        alpha = self.m.load("r1")["units"]["alpha"]
+        self.assertIn("reconciled_from_queue", [h["reason"] for h in alpha["history"]])
+        self.assertEqual(self.dispatched, ["beta"])
+        self.assertEqual({u["state"] for u in self.m.load("r1")["units"].values()}, {"merged"})
+
+    def test_drive_loop_recovers_when_the_queue_is_already_empty(self):
+        from unittest import mock
+        drive = self.merged_but_still_queued()
+        with mock.patch.object(drive, "reconcile", return_value=None):
+            res = drive.go()
+        self.assertTrue(res["ok"], json.dumps(res, indent=1, default=str)[:3000])
+        self.assertEqual(self.m.load("r1")["units"]["alpha"]["last_reason"], "reconciled_from_queue")
+
+    def test_drive_start_skips_reconcile_when_nothing_is_queued(self):
+        from unittest import mock
+        drive = self.make(self.units2())
+        with mock.patch.object(self.c, "reconcile_merges") as rec:
+            self.assertIsNone(drive.reconcile())
+        rec.assert_not_called()
+
+    def test_failed_recovery_stops_the_drive_before_any_work(self):
+        from unittest import mock
+        from openclaw_ecc_orchestrator.runs.envelope import check, envelope
+        drive = self.merged_but_still_queued()
+        calls = len(self.calls)
+        failed = envelope("merge.reconcile", ok=False, checks=[check("queue_readable", False, "broken")])
+        with mock.patch.object(self.c, "reconcile_merges", return_value=failed):
+            res = drive.go()
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["data"]["stop"], "reconcile_failed")
+        self.assertIn("ecc reconcile --run-id r1", res["data"]["next_steps"])
+        self.assertEqual((self.dispatched, len(self.calls)), ([], calls))
+        self.assertEqual(self.m.load("r1")["units"]["alpha"]["state"], "queued_for_merge")
+
     def test_drive_skips_its_plan_check_when_plan_check_passed(self):
         self.drive = self.make(self.units2())
         self.assertEqual(self.plan_check()[0]["verdict"], "approved")

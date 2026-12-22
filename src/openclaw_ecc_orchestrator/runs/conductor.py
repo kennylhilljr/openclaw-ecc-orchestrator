@@ -61,6 +61,7 @@ from . import repair as R
 from . import state as S
 from .agent_budget import month_key, month_to_date_usd, projected_attempt_usd, requested_by
 from .envelope import SCHEMA_VERSION, check, envelope
+from .manager import MERGE_SUMMARY_KEYS
 from .store import StoreError, iso
 
 try:  # provided by the worktrees package; optional until it lands
@@ -1431,15 +1432,51 @@ class Conductor:
         if status in (None, "empty", "would_merge"):
             return res
         run_id, unit_id = data["run_id"], data["unit_id"]
-        summary = {k: data.get(k) for k in ("status", "merged_commit", "previous_commit", "conflicts", "detail",
-                                            "shared_skills_commit")}
-        self.manager.annotate_unit(run_id, self.id, unit_id, "merge", copy.deepcopy(summary))
+        summary = {k: data.get(k) for k in MERGE_SUMMARY_KEYS}
         if status == "merged" and data.get("previous_commit") and data.get("merged_commit"):
             self._note_own_ref_move(f"refs/heads/{self.target}", data["previous_commit"], data["merged_commit"])
         target = {"merged": S.MERGED, "conflict": S.BLOCKED, "stale": S.BLOCKED, "gate_failed": S.FAILED,
                   "shared_skills_failed": S.BLOCKED}.get(status)
-        if target:
-            moved = self.manager.transition(run_id, self.id, unit_id, target, reason=f"merge:{status}")
-            if not moved["ok"]:
-                res["warnings"] = list(res["warnings"]) + [f"state update failed: {moved['checks']}"]
+        # The queue has already saved its history record. The annotation and the
+        # transition are one checked run mutation; when it fails (lost lease, a
+        # crash, lock contention) the queue history is the evidence that
+        # `reconcile_merges` recovers the unit from (issue #93, rm-m1f M1-14).
+        moved = self.manager.complete_merge(run_id, self.id, unit_id, copy.deepcopy(summary), target,
+                                            reason=f"merge:{status}")
+        if not moved["ok"]:
+            detail = "; ".join(f"{c['name']}: {c['detail']}" for c in moved["checks"] if not c["ok"])
+            res = dict(res, ok=False,
+                       checks=list(res["checks"]) + [check("run_state_updated", False, detail)],
+                       warnings=list(res["warnings"]) + [f"state update failed: {detail}"])
+            try:
+                still_queued = self.manager.load(run_id)["units"][unit_id]["state"] == S.QUEUED_FOR_MERGE
+            except Exception:  # noqa: BLE001 - unreadable state: reconcile is still the way back
+                still_queued = True
+            if status == "merged" and still_queued:
+                res["required_user_actions"] = list(res.get("required_user_actions") or []) + [{
+                    "kind": "reconcile_run", "run_id": run_id, "unit_id": unit_id,
+                    "detail": "the queue merged the unit but the run state was not updated",
+                    "command": f"ecc reconcile --run-id {run_id}"}]
+        return res
+
+    def reconcile_merges(self, run_id, dry_run=False):
+        """Recover units the merge queue merged while the run update after it
+        failed. Reads one queue snapshot under the queue lock, releases it,
+        then checks the evidence again under the run lock and lease
+        (`RunManager.reconcile_merges`). Never merges or consumes an approval."""
+        op = "merge.reconcile"
+        try:
+            snap = self.queue.snapshot()
+        except (OSError, ValueError) as exc:
+            return envelope(op, ok=False, checks=[check("queue_readable", False, f"{type(exc).__name__}: {exc}")])
+        repo, target = snap.get("repo"), snap.get("target_branch")
+        same = (repo in (None, self.queue.repo)) and (target in (None, self.queue.target))
+        if not same:
+            return envelope(op, ok=False, checks=[check("queue_matches", False,
+                                                        f"queue state is for {repo}@{target}, not "
+                                                        f"{self.queue.repo}@{self.queue.target}")])
+        still = [i.get("unit_id") for i in snap.get("items") or [] if i.get("run_id") == run_id]
+        res = self.manager.reconcile_merges(run_id, self.id, snap.get("history") or [], still_queued=still,
+                                            dry_run=dry_run)
+        res["operation"] = op
         return res

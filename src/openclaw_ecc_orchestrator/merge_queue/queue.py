@@ -150,6 +150,13 @@ class MergeQueue:
         return {"schema_version": SCHEMA_VERSION, "repo": self.repo, "target_branch": self.target,
                 "items": [], "consumed_approvals": [], "history": []}
 
+    def snapshot(self):
+        """A consistent copy of the queue state, read under the queue lock. The
+        lock is released on return, so a caller can take the run lock next
+        without holding both."""
+        with self._lock():
+            return copy.deepcopy(self.state())
+
     def _save(self, st):
         st["schema_version"] = SCHEMA_VERSION
         atomic_write_json(self.state_path, st)

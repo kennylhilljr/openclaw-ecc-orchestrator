@@ -214,6 +214,11 @@ def build_parser():
                    help="owner grant of 1 to 3 more attempts for this unit (recorded on the unit)")
     _common(p), _mutating(p)
 
+    p = sub.add_parser("reconcile", help="move units still in queued_for_merge that the merge queue history "
+                                         "records as merged to merged (repairs run state only)")
+    p.add_argument("--run-id", dest="run_id", type=_id, required=True)
+    _common(p), _mutating(p)
+
     p = sub.add_parser("cleanup", help="remove a stopped unit's worktree and branch")
     _unit(p)
     p.add_argument("--archive", action="store_true", help="bundle unique work first (destructive plan)")

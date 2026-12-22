@@ -36,6 +36,7 @@ option of any subcommand lists them in full.
 | `merge` | gated, destructive | enqueue the reviewed unit (consuming its merge approval) and process the queue until it is merged |
 | `cleanup` | gated, destructive when it archives unique work | remove a stopped unit's worktree and branch |
 | `resume` | gated | send a unit in `needs_user` or `failed` back to `ready`, keeping its worktree, attempt history and last failure |
+| `reconcile` | gated | repair run state from the merge queue history (`run-id`): a unit still in `queued_for_merge` that the queue recorded as merged moves to `merged` with reason `reconciled_from_queue`; no ref moves and no approval is used |
 | `approvals list` | read only | pending approval requests |
 | `approvals approve` | gated | approve a request through the decision inbox |
 | `approvals reject` | gated | reject a request through the decision inbox |
@@ -426,6 +427,22 @@ lives in `integrations/launchd/`.
   With the extra attempts option (1 to 3) the owner grants more attempts: they are
   recorded on the unit as `budget_grant`, held in reserve and spent where the unit
   would otherwise stop. The plan and its hash stay as approved.
+* `reconcile` closes the window between the merge queue saving its history
+  record and the run update that follows it (a crash, a lost lease or lock
+  contention left rm-m1f unit M1-14 in `queued_for_merge` after the queue
+  merged it). A merged record counts only when its run, unit, plan hash,
+  branch and `verified_head` equal the run id, the unit, the run's plan hash,
+  the unit's branch and its verified head, and `verified_head` and
+  `merged_commit` are commit ids; the merged commit may differ from the
+  verified head (a merge commit). Records that disagree on the merged commit,
+  units still queued and units in any other state are left alone and listed
+  under `rejected`. The plan lists the units it would move; the evidence is
+  checked again under the run lock when it runs. Running it again changes
+  nothing. `drive` runs the same step at start, before the plan check, and
+  stops with `reconcile_failed` when it cannot. A merge whose run update fails
+  exits 1 with the `run_state_updated` check failed and a `reconcile_run` action.
+  To repair rm-m1f, run `ecc reconcile` with `run-id rm-m1f` against the
+  configured state dir, then check with `status` that M1-14 is `merged`.
 * `drive` heals before it stops (TEAM-DELIVERY v5 7.1): it sets aside a unit it cannot act on and continues
   with the rest, and the delivery lead grants bounded extra attempts, restarts a stalled review or retries a
   merge conflict on its own. Every stop prints the exact commands to run as `next:` lines, ending with
