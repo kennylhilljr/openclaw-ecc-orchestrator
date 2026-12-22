@@ -131,7 +131,7 @@ Known gaps:
 * The cap covers only author attempts dispatched by the orchestrator, not interactive OpenClaw turns.
 * Reviewer, QA and product owner invocations are not counted ([#94](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/94)).
 * The OpenClaw plugin does not set `requested_by_agent`, so the `drive` option is the only way to attribute a run ([#95](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/95)).
-* An attempt counts once its outcome is in the unit's escalation record. One that is still running, was cancelled, or was stopped before that point is not counted, so drives running at the same time can pass the cap together.
+* An attempt counts once its outcome is in the unit's escalation record. One that is still running, was cancelled, or was stopped before that point is not counted, so drives running at the same time can pass the cap together ([#98](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/98)).
 
 ## Circuit breaker
 
