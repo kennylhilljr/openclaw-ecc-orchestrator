@@ -132,10 +132,11 @@ When the month to date plus the projection exceeds the cap, the unit goes to `ne
 
 Codex reports no cost, so its attempts are recorded at the handoff's `usage.cost_usd` or 0, and the escalation controller uses `tier_costs` only to project the next attempt. Counting past attempts at the estimate happens only in this monthly tally; recorded costs and the per unit budgets do not change. The `spend` entries feed only this tally, not the escalation controller or the per unit budgets.
 
+The OpenClaw plugin is read-only by design: it shows runs and relays approval decisions, but never starts or drives a run and never sets `requested_by_agent`. The CLI `drive` option `agent <id>` is the only way to attribute a run ([#95](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/95)).
+
 Known gaps:
 
 * The cap covers only author attempts and team turns made by the orchestrator, not interactive OpenClaw turns.
-* The OpenClaw plugin does not set `requested_by_agent`, so the `drive` option is the only way to attribute a run ([#95](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/95)).
 * The cap check and the assignment of different runs are not one atomic step, so two drives that check in the same instant can still both pass.
 * A team turn, handoff repair turn or skills pass counts only once it has ended and been recorded, so a call still running is not yet counted.
 
