@@ -623,7 +623,7 @@ class Conductor:
                           error=result.get("error"))
         except (OSError, TypeError, ValueError) as exc:
             record["error"] = f"{type(exc).__name__}: {exc}"
-        if result is not None:  # the turn ran (a launch error starts nothing to pay for)
+        if result is not None and result.get("pid") is not None:  # a runner that never launched cost nothing
             self._record_extra_spend(run_id, unit_id, "handoff_repair", routing.get("runner"),
                                      routing.get("model"), routing.get("tier"),
                                      (result.get("parsed") or {}).get("cost_usd"),
@@ -711,9 +711,10 @@ class Conductor:
             run_git(["stash", "push", "--include-untracked", "-m", f"skills pass leftovers {unit_id}"], path,
                     check=False)
         self._keep_lease(run_id, force=True)  # the pass can outlast the lease; take it back before recording
-        self._record_extra_spend(run_id, unit_id, "skills_pass", runner, model, tier,
-                                 (res.get("parsed") or {}).get("cost_usd"),
-                                 res.get("error") or res.get("exit_code") != 0)
+        if res.get("pid") is not None:  # a runner that never launched cost nothing
+            self._record_extra_spend(run_id, unit_id, "skills_pass", runner, model, tier,
+                                     (res.get("parsed") or {}).get("cost_usd"),
+                                     res.get("error") or res.get("exit_code") != 0)
         record.update(status="ran" if res.get("exit_code") == 0 else f"exit {res.get('exit_code')}",
                       head_before=before, head_after=after,
                       commits=int(git_out(["rev-list", "--count", f"{before}..{after}"], path) or 0),

@@ -30,8 +30,7 @@ class MonthlyCapDocsTests(unittest.TestCase):
         for text in ("handoff_repair", "skills_pass", "_repair_handoff", "_run_skills_pass"):
             self.assertIn(text, section)
         self.assertNotIn("issues/104", section)
-        for text in ("skills pass", "handoff repair"):
-            self.assertNotIn(text, gaps.lower())
+        self.assertNotIn("paid runner calls that are not counted", gaps)
 
     def test_cli(self):
         text = read("cli.md")

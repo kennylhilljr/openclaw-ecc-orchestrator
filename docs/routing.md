@@ -137,7 +137,7 @@ Known gaps:
 * The cap covers only author attempts and team turns made by the orchestrator, not interactive OpenClaw turns.
 * The OpenClaw plugin does not set `requested_by_agent`, so the `drive` option is the only way to attribute a run ([#95](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/95)).
 * The cap check and the assignment of different runs are not one atomic step, so two drives that check in the same instant can still both pass.
-* A team turn counts only once it has ended and been recorded, so a turn still running is not yet counted.
+* A team turn, handoff repair turn or skills pass counts only once it has ended and been recorded, so a call still running is not yet counted.
 
 ## Circuit breaker
 
