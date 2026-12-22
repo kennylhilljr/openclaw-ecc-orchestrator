@@ -848,10 +848,14 @@ class Conductor:
                 unit = (self.manager.load(run_id).get("units") or {}).get(unit_id) or {}
             except RunError:
                 unit = {}  # the transition below reports the missing run
-            if unit.get("state") == S.ASSIGNED:  # no runner started for this attempt
+            res = self.manager.transition(run_id, self.id, unit_id, target, reason=f"cancelled:{reason}")
+            if res["ok"] and unit.get("state") == S.ASSIGNED:  # no runner started for this attempt
                 self.manager.end_attempt_spend(run_id, self.id, unit_id, unit.get("attempts"), 0.0,
                                                "cancelled_before_start", ran=False)
-            return self.manager.transition(run_id, self.id, unit_id, target, reason=f"cancelled:{reason}")
+            elif res["ok"] and unit.get("state") == S.RUNNING:  # a runner this conductor no longer holds
+                self.manager.end_attempt_spend(run_id, self.id, unit_id, unit.get("attempts"), 0.0,
+                                               "cancelled_without_runner")
+            return res
         handle.cancel(reason)
         return self.wait_unit(run_id, unit_id)
 

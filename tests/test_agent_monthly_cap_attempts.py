@@ -125,6 +125,16 @@ class MonthlyCapAttemptTests(IntegrationBase):
         self.assertEqual((entry["reason"], entry["ran"]), ("cancelled_before_start", False))
         self.assertEqual(self.counted("r1"), 0.0)
 
+    def test_cancel_of_a_running_unit_without_its_runner_counts_the_estimate(self):
+        self.start()  # e.g. after a conductor restart: the unit is running, no handle is held
+        self.new_run("r1")
+        self.ok(self.c.assign_unit("r1", "u1"))
+        self.ok(self.m.transition("r1", "c1", "u1", "running", reason="test"))
+        self.ok(self.c.cancel_unit("r1", "u1"))
+        entry = self.entry("r1")
+        self.assertEqual((entry["reason"], entry["ran"]), ("cancelled_without_runner", True))
+        self.assertEqual(self.counted("r1"), 0.4)
+
 
 if __name__ == "__main__":
     unittest.main()

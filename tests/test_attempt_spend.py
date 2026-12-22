@@ -58,6 +58,22 @@ class AttemptSpendTests(IntegrationBase):
         self.assertFalse(res["data"]["ended"])
         self.assertNotIn("spend", self.m.load("r-old")["units"]["u1"])
 
+    def reassign(self):
+        self.ok(self.m.transition("r1", "c1", "u1", "needs_user", reason="test"))
+        self.ok(self.m.reassign_unit("r1", "c1", "u1", "claude", "retry"))
+        return self.spend()
+
+    def test_next_attempt_closes_an_entry_whose_runner_never_started(self):
+        first, second = self.reassign()
+        self.assertEqual((first["reason"], first["ran"], first["cost_usd"]), ("superseded", False, 0.0))
+        self.assertEqual((second["attempt"], second["ended_at"]), (2, None))
+
+    def test_next_attempt_closes_an_entry_whose_runner_started(self):
+        self.ok(self.m.record_process("r1", "c1", "u1", {"pid": 4242, "start_token": "t", "conductor_id": "c1"}))
+        self.assertIsNotNone(self.spend()[0]["started_at"])
+        first, _ = self.reassign()
+        self.assertEqual((first["reason"], first["ran"]), ("superseded", True))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -625,6 +625,13 @@ class RunManager:
         # Dated spend entry for the agent's monthly cap (issue #98). Written with
         # the attempt counter, so a drive that checks the cap while this attempt
         # runs already counts it; the conductor closes it when the attempt ends.
+        # An earlier attempt whose entry is still open ended without the
+        # conductor seeing it (an early return before the runner started, a
+        # crash, a surrender): close it now, so it stops counting as running.
+        for earlier in unit.get("spend") or []:
+            if isinstance(earlier, dict) and earlier.get("ended_at") is None:
+                earlier.update({"ended_at": iso(self.clock()), "cost_usd": 0.0, "reason": "superseded",
+                                "ran": bool(earlier.get("started_at"))})
         unit.setdefault("spend", []).append({
             "attempt": unit["attempts"], "tier": record["tier"], "runner": record["runner"],
             "estimated_cost_usd": (routing or {}).get("estimated_cost_usd"), "at": iso(self.clock()),
@@ -687,6 +694,10 @@ class RunManager:
                 record.update(L.capture_identity(record["pid"], probe=self.probe))
             record.setdefault("recorded_at", iso(self.clock()))
             unit["process"] = record
+            for entry in reversed(unit.get("spend") if isinstance(unit.get("spend"), list) else []):
+                if isinstance(entry, dict) and entry.get("attempt") == unit["attempts"]:
+                    entry.setdefault("started_at", record["recorded_at"])  # the runner started
+                    break
             self._touch(run, tx, unit_id)
         return self._mutate(run_id, "unit.record_process", conductor_id, fn)
 
