@@ -31,7 +31,7 @@ from ..runs import state as S
 from ..runs.dag import plan_sha256
 from ..runs.envelope import SCHEMA_VERSION, check, envelope
 from ..runs.fsutil import atomic_write_json
-from ..runs.manager import RunError
+from ..runs.manager import RECONCILED_REASON, RunError, merge_evidence
 from ..runs.plan_lint import lint_plan
 from ..runs.repair import HANDOFF_RULES, HANDOFF_TEMPLATE, REPAIR_PROMPT_TOKEN, failure_brief
 from ..runs.store import StoreError, iso
@@ -749,6 +749,35 @@ def execute_resume(ctx, plan):
     return res
 
 
+# == reconcile ==
+def plan_reconcile(ctx):
+    """Repair run state from the merge queue history: a unit still in
+    `queued_for_merge` that the queue recorded as merged (same run, unit, plan
+    hash, branch and verified head) moves to `merged`. Non destructive: no git
+    ref moves and no approval is used. Evidence is checked again under the run
+    lock when it executes."""
+    op = "reconcile"
+    a = ctx.args
+    run = load_run(ctx, op, a.run_id)
+    queue = ctx.rt.queue_state() or {}
+    still = [i.get("unit_id") for i in queue.get("items") or [] if i.get("run_id") == a.run_id]
+    matches, rejected = merge_evidence(run, queue.get("history") or [], still)
+    doc = base_doc(op, run_id=a.run_id, run_plan_sha256=run["plan_sha256"],
+                   queued_for_merge=ctx.rt.manager.units_in(run, S.QUEUED_FOR_MERGE),
+                   reconcile=[{"unit_id": uid, "verified_head": r.get("verified_head"),
+                               "merged_commit": r.get("merged_commit")} for uid, r in sorted(matches.items())],
+                   rejected=rejected, reason=RECONCILED_REASON, push=False)
+    return Plan(doc, checks=[check("merge_evidence", True, f"{len(matches)} to reconcile, {len(rejected)} rejected")],
+                extra={"policy": run.get("policy")})
+
+
+def execute_reconcile(ctx, plan):
+    c = ctx.rt.conductor(plan.extra["policy"], "reconcile")
+    res = c.reconcile_merges(plan.doc["run_id"])
+    res["operation"] = "reconcile"
+    return res
+
+
 # == team-review ==
 def plan_team_review(ctx):
     op = "team-review"
@@ -920,6 +949,7 @@ GATED = {
     "merge": Spec(plan_merge, execute_merge, authorize=authorize_merge, lease=True),
     "cleanup": Spec(plan_cleanup, execute_cleanup, authorize=authorize_cleanup),
     "resume": Spec(plan_resume, execute_resume, lease=True),
+    "reconcile": Spec(plan_reconcile, execute_reconcile, lease=True),
     "approvals.approve": Spec(plan_decision, execute_decision),
     "approvals.reject": Spec(plan_decision, execute_decision),
 }

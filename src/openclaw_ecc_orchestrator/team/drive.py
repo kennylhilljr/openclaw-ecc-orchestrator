@@ -382,6 +382,10 @@ class Drive:
                 elif state == S.QUEUED_FOR_MERGE:
                     self.progress(f"{uid}: merge queue")
                     res = self.c.process_merge_queue()
+                    if ((res or {}).get("data") or {}).get("status") == "empty" and \
+                            getattr(self.c, "reconcile_merges", None) is not None:
+                        # Queue already done with it: the run update after the merge failed.
+                        res = self.c.reconcile_merges(self.run_id)
                 elif state == S.INTERRUPTED:
                     # The runner exited but its result was never processed (the
                     # drive stopped or lost its lease). Its commits stay on the
@@ -768,8 +772,37 @@ class Drive:
         atomic_write_json(path[:-3] + ".json", report)
         return path
 
+    # == merge reconciliation ==
+    def reconcile(self):
+        """Before deciding what work remains, recover units the merge queue
+        merged while the run update after it failed (issue #93). A failed
+        recovery stops the drive instead of working from inconsistent state."""
+        fn = getattr(self.c, "reconcile_merges", None)
+        if fn is None:
+            return None
+        keep = getattr(self.c, "_keep_lease", None)
+        if keep is not None:
+            keep(self.run_id)
+        res = fn(self.run_id)
+        if not res.get("ok"):
+            failed = "; ".join(f"{c.get('name')}: {c.get('detail')}" for c in res.get("checks") or []
+                               if not c.get("ok"))
+            return self._stop("reconcile_failed", failed or "merge reconciliation failed",
+                              next_steps=[{"kind": "reconcile", "run_id": self.run_id,
+                                           "detail": "repair run state from the merge queue history",
+                                           "command": f"ecc reconcile --run-id {self.run_id}"}])
+        data = res.get("data") or {}
+        for uid in data.get("reconciled") or []:
+            self.progress(f"{uid}: merged (reconciled from the merge queue history)")
+        for item in data.get("rejected") or []:
+            self.progress(f"{item.get('unit_id')}: merged record not used ({'; '.join(item.get('reasons') or [])})")
+        return None
+
     # == entry ==
     def go(self):
+        stop = self.reconcile()
+        if stop is not None:
+            return stop
         stop = self.milestone_start()
         if stop is not None:
             return stop
