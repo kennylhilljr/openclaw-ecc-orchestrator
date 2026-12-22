@@ -382,9 +382,13 @@ class Drive:
                 elif state == S.QUEUED_FOR_MERGE:
                     self.progress(f"{uid}: merge queue")
                     res = self.c.process_merge_queue()
-                    if ((res or {}).get("data") or {}).get("status") == "empty" and \
+                    status = ((res or {}).get("data") or {}).get("status")
+                    if (status == "empty" or (status == "merged" and not (res or {}).get("ok"))) and \
                             getattr(self.c, "reconcile_merges", None) is not None:
-                        # Queue already done with it: the run update after the merge failed.
+                        # The queue is done with it but the run update after the merge failed.
+                        keep = getattr(self.c, "_keep_lease", None)
+                        if keep is not None:
+                            keep(self.run_id)
                         res = self.c.reconcile_merges(self.run_id)
                 elif state == S.INTERRUPTED:
                     # The runner exited but its result was never processed (the
@@ -779,6 +783,8 @@ class Drive:
         recovery stops the drive instead of working from inconsistent state."""
         fn = getattr(self.c, "reconcile_merges", None)
         if fn is None:
+            return None
+        if not any(u["state"] == S.QUEUED_FOR_MERGE for u in self.run()["units"].values()):
             return None
         keep = getattr(self.c, "_keep_lease", None)
         if keep is not None:

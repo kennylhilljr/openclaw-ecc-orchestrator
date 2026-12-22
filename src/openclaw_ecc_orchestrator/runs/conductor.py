@@ -1448,7 +1448,11 @@ class Conductor:
             res = dict(res, ok=False,
                        checks=list(res["checks"]) + [check("run_state_updated", False, detail)],
                        warnings=list(res["warnings"]) + [f"state update failed: {detail}"])
-            if status == "merged":
+            try:
+                still_queued = self.manager.load(run_id)["units"][unit_id]["state"] == S.QUEUED_FOR_MERGE
+            except Exception:  # noqa: BLE001 - unreadable state: reconcile is still the way back
+                still_queued = True
+            if status == "merged" and still_queued:
                 res["required_user_actions"] = list(res.get("required_user_actions") or []) + [{
                     "kind": "reconcile_run", "run_id": run_id, "unit_id": unit_id,
                     "detail": "the queue merged the unit but the run state was not updated",

@@ -760,6 +760,14 @@ class RunManager:
             unit = self._unit(run, unit_id)
             unit["annotations"]["merge"] = copy.deepcopy(summary)
             if target:
+                try:
+                    S.check_transition(unit["state"], target)
+                except S.IllegalTransition as exc:
+                    # The unit moved on while queued (cancelled, for example):
+                    # keep the queue's result on it and report the refusal.
+                    self._touch(run, tx, unit_id)
+                    return {"ok": False, "checks": [check("merge_transition_legal", False, str(exc))],
+                            "data": {"unit_id": unit_id, "state": unit["state"]}}
                 self._set_state(run, tx, unit_id, target, conductor_id, reason)
             else:
                 self._touch(run, tx, unit_id)

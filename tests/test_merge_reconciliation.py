@@ -137,6 +137,17 @@ class InterruptedTransitionTests(ReconcileBase):
         self.assertEqual(changed[0]["data"]["unit"]["annotations"]["merge"]["status"], "merged")
         self.assertFalse(self.ok(self.c.reconcile_merges("r1"))["changed"])
 
+    def test_unit_cancelled_while_queued_keeps_the_merge_result(self):
+        self.ok(self.m.transition("r1", "c1", "u1", "cancelled", reason="owner"))
+        res = self.c.process_merge_queue()
+        self.assertFalse(res["ok"])
+        self.assertEqual(res["data"]["status"], "merged")
+        self.assertIn("run_state_updated", self.failed_checks(res))
+        self.assertEqual(res["required_user_actions"], [])
+        u1 = self.unit()
+        self.assertEqual(u1["state"], "cancelled")
+        self.assertEqual(u1["annotations"]["merge"]["merged_commit"], res["data"]["merged_commit"])
+
     def test_merge_commit_result_is_reconciled(self):
         # main moves after the unit branched, so the queue makes a merge commit.
         with open(os.path.join(self.repo, "OTHER.md"), "w") as fh:
