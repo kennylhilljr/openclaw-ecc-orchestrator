@@ -1,4 +1,4 @@
-"""docs/routing.md and docs/cli.md describe the per-agent monthly caps (issue #92)."""
+"""docs/routing.md and docs/cli.md describe the per-agent monthly caps (issues #92 and #94)."""
 
 import os
 import unittest
@@ -17,8 +17,11 @@ class MonthlyCapDocsTests(unittest.TestCase):
         self.assertTrue(found)
         section = rest.split("\n## ", 1)[0]
         for text in ("monthly_usd_by_agent", "requested_by_agent", "agent_monthly_cap_exceeded",
-                     "agent_spend_unavailable", "tier_costs", "issues/94", "issues/95", "interactive", "`agent <id>`"):
+                     "agent_spend_unavailable", "tier_costs", "issues/95", "interactive", "`agent <id>`",
+                     "team_spend", "product owner", "QA verifier", "`reviewing`", "agent_cap"):
             self.assertIn(text, section)
+        gaps = section.split("Known gaps:", 1)[1]
+        self.assertNotIn("issues/94", gaps)  # reviewer, QA and product owner turns are counted (issue #94)
 
     def test_cli(self):
         text = read("cli.md")

@@ -23,6 +23,7 @@ from . import evidence as E
 from . import learning as L
 from . import personas as P
 from . import plan_check as PC
+from .review import AgentCapRefused
 
 PRODUCT_MARK = "ECC_PRODUCT"
 MAX_STEPS = 500
@@ -450,9 +451,12 @@ class Drive:
             "last_failure"), "escalation": ((run["units"][uid].get("annotations") or {}).get("escalation") or {})
             .get("attempts")} for uid, reason in stuck.items()}
         head = self.base_commit(run)
-        res = self._consult("delivery_lead", P.REVIEW_MARK, lambda: retro_prompt(table, head).replace(
-            "Write the milestone retrospective", "Diagnose why these units stopped and what the owner should "
-            "decide; then write the retrospective"), head)
+        try:
+            res = self._consult("delivery_lead", P.REVIEW_MARK, lambda: retro_prompt(table, head).replace(
+                "Write the milestone retrospective", "Diagnose why these units stopped and what the owner should "
+                "decide; then write the retrospective"), head)
+        except AgentCapRefused as exc:  # the units still stop for the owner, just without a diagnosis
+            return {"provider": None, "skipped": f"{exc.reason}: {exc.detail}"}
         return {"provider": res.get("provider"), "findings": res.get("findings")}
 
     # == milestone end ==
@@ -806,6 +810,14 @@ class Drive:
 
     # == entry ==
     def go(self):
+        try:
+            return self._go()
+        except AgentCapRefused as exc:
+            # A milestone turn (architect, delivery lead, steward, product owner)
+            # would take the run's agent over its monthly cap (issue #94).
+            return self._stop(exc.reason, exc.detail, {"warnings": exc.warnings} if exc.warnings else None)
+
+    def _go(self):
         stop = self.reconcile()
         if stop is not None:
             return stop

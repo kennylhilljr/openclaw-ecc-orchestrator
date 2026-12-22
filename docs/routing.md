@@ -114,24 +114,25 @@ The repository policy can cap what each OpenClaw agent spends per calendar month
 
 The keys are OpenClaw agent ids and the values are non-negative USD amounts. Only the syntax of an id is checked (`^[a-z0-9][a-z0-9_-]*$`), because the orchestrator does not read the Gateway config; a misspelled id caps nobody. A run keeps the policy it was created with, so a changed cap applies to runs created (or replaced) afterwards.
 
-A run belongs to the agent in its metadata field `requested_by_agent`. The `drive` option `agent <id>` sets it before anything is dispatched, and it stays set for later drives and when the plan is replaced. A dry run does not set it. A drive that names another agent than the recorded one is refused with `requested_by_agent_unchanged`. A run without `requested_by_agent` has no cap and counts toward none. When a later drive attributes such a run, its earlier attempts count toward that agent too, each in its own month.
+A run belongs to the agent in its metadata field `requested_by_agent`. The `drive` option `agent <id>` sets it before anything is dispatched, and it stays set for later drives and when the plan is replaced. A dry run does not set it. A drive that names another agent than the recorded one is refused with `requested_by_agent_unchanged`. A run without `requested_by_agent` has no cap and counts toward none. When a later drive attributes such a run, its earlier author attempts count toward that agent too, each in its own month; team turns made before the attribution were not recorded and do not count.
 
-Before `Conductor.assign_unit` dispatches an author attempt for a capped agent, it adds up the agent's attempts of the current month over all stored runs in the state directory:
+The cap counts two kinds of spend: author attempts (each unit's escalation record) and team turns. A team turn is one paid call of a team role on the run's behalf: the PR, security, architect and designer reviewers and the QA verifier in the team review (`team/review.py`), and the milestone turns of `drive` (`team/drive.py`): the architect's plan check and drift check, the delivery lead, the practices steward and the product owners. Every turn is recorded in the run's `metadata.team_spend` (role, unit, provider, model, tier, `cost_usd`, `at`, and whether it ended in an error), including a re-ask after an unusable reply, a turn that failed and a turn on a fallback provider, because each of them can cost money. Only runs with `requested_by_agent` record team turns. `ecc plan-check` outside a drive belongs to no run and is not counted.
 
-* An attempt counts in the month of its `at` timestamp. Attempts recorded before `at` existed count in the month their run was created.
-* An attempt with a recorded cost counts at that cost. An attempt without one (`cost_usd` missing or 0) counts at the configured `tier_costs` for its tier, or at 0 with a warning (in the log and the assignment's result) when the tier has no estimate. Set `tier_costs` for every tier that Codex works at, otherwise its attempts do not use up the cap.
-* The next attempt is projected at the larger of the selected runner's `estimated_cost_usd` and `tier_costs` for the tier.
+Before `Conductor.assign_unit` dispatches an author attempt for a capped agent, and before each team turn, the agent's author attempts and team turns of the current month are added up over all stored runs in the state directory:
 
-When the month to date plus the projection exceeds the cap, the unit goes to `needs_user` with reason `agent_monthly_cap_exceeded`; the detail names the agent, the cap, the month, the spend and the projection. When a stored run cannot be loaded, the unit goes to `needs_user` with reason `agent_spend_unavailable`, because skipping the run would undercount the month. After the cause is gone (a new month, a repaired run), `resume` sends the unit back to `ready`.
+* An attempt or turn counts in the month of its `at` timestamp. Attempts recorded before `at` existed count in the month their run was created.
+* An attempt or turn with a recorded cost counts at that cost. One without (`cost_usd` missing or 0) counts at the configured `tier_costs` for its tier, or at 0 with a warning (in the log and the assignment's result) when the tier has no estimate. Set `tier_costs` for every tier that Codex works at, otherwise its attempts do not use up the cap.
+* The next author attempt is projected at the larger of the selected runner's `estimated_cost_usd` and `tier_costs` for the tier. The next team turn is projected at the larger of the provider's per token (catalog) estimate and `tier_costs` for the role's tier; configured `runner_costs` are routing weights, not dollars, and are not used.
+
+When the month to date plus the projection exceeds the cap, the unit goes to `needs_user` with reason `agent_monthly_cap_exceeded`; the detail names the agent, the cap, the month, the spend and the projection, and for a team turn the role (`projected 0.4000 USD for the next verifier turn`). When a stored run cannot be loaded, the unit goes to `needs_user` with reason `agent_spend_unavailable`, because skipping the run would undercount the month. After the cause is gone (a new month, a repaired run), `resume` sends the unit back to `ready`, or, when the cap stopped its team review, back to `reviewing` on the same verified head, so the author does not run again. The unit's `agent_cap` annotation records which stage was refused. Verdicts already paid for in that review stay in its `team` annotation until the resumed review runs; it starts again from the first reviewer. A milestone turn over the cap stops `drive` with the same reason and detail; a delivery lead diagnosis that would go over the cap is skipped and the drive stops for the owner as it would anyway.
 
 Codex reports no cost, so its attempts are recorded at the handoff's `usage.cost_usd` or 0, and the escalation controller uses `tier_costs` only to project the next attempt. Counting past attempts at the estimate happens only in this monthly tally; recorded costs and the per unit budgets do not change.
 
 Known gaps:
 
-* The cap covers only author attempts dispatched by the orchestrator, not interactive OpenClaw turns.
-* Reviewer, QA and product owner invocations are not counted ([#94](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/94)).
+* The cap covers only author attempts and team turns made by the orchestrator, not interactive OpenClaw turns.
 * The OpenClaw plugin does not set `requested_by_agent`, so the `drive` option is the only way to attribute a run ([#95](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/95)).
-* An attempt counts once its outcome is in the unit's escalation record. One that is still running, was cancelled, or was stopped before that point is not counted, so drives running at the same time can pass the cap together ([#98](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/98)).
+* An attempt counts once its outcome is in the unit's escalation record. One that is still running, was cancelled, or was stopped before that point is not counted, so drives running at the same time can pass the cap together. A team turn likewise counts only once it has ended and been recorded ([#98](https://github.com/kennylhilljr/openclaw-ecc-orchestrator/issues/98)).
 
 ## Circuit breaker
 
@@ -144,6 +145,7 @@ Known gaps:
 | `create_run` | `validate_work_unit` for every unit, `validate_repository_policy` for the policy |
 | assignment (`Conductor.assign_unit`) | `classify`, `EscalationController.next_action`, `select_runner`; the routing decision is validated and stored on the unit |
 | monthly cap (`Conductor.assign_unit`) | after `select_runner` and before the dispatch: the month's spend of the run's `requested_by_agent` against `budget.monthly_usd_by_agent` |
+| monthly cap (`TeamStep._turn`) | before each reviewer, QA, product owner or other team turn, the same check with the turn's projection; after the turn, its cost goes to `metadata.team_spend` |
 | handoff | `validate_handoff(handoff, unit)` before the unit may enter `verifying` |
 | verification | `classify` again with the actual changed files and line counts |
 | review (`Conductor.select_reviewer`, `record_review`) | `select_reviewer` and `review_satisfies` against the re-derived classification |

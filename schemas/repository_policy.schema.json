@@ -58,7 +58,7 @@
             "minimum": 0,
             "type": "number"
           },
-          "description": "Optional USD cap per OpenClaw agent id and calendar month (UTC). Counts the author attempts of runs whose metadata.requested_by_agent names the agent.",
+          "description": "Optional USD cap per OpenClaw agent id and calendar month (UTC). Counts the author attempts and team turns (reviewers, QA, product owners) of runs whose metadata.requested_by_agent names the agent.",
           "propertyNames": {
             "pattern": "^[a-z0-9][a-z0-9_-]*$"
           },

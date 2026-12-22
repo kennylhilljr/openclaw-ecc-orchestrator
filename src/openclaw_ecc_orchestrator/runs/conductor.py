@@ -350,10 +350,16 @@ class Conductor:
                                                 "detail": detail}])
 
     def _agent_cap_refusal(self, run, tier, selection):
-        """`(refusal, warnings)`. The refusal is `(reason, detail)` when the next
-        attempt would take the run's agent over its monthly cap, or when this
-        month's spend cannot be read in full; None when the dispatch may go
-        ahead. The warnings name attempts that could not be priced."""
+        """`agent_cap_refusal` for the author attempt about to be dispatched."""
+        return self.agent_cap_refusal(run, projected_attempt_usd(selection.estimated_cost_usd, tier,
+                                                                 self.tier_costs))
+
+    def agent_cap_refusal(self, run, projected, what="attempt"):
+        """`(refusal, warnings)`. The refusal is `(reason, detail)` when spending
+        `projected` USD next would take the run's agent over its monthly cap,
+        or when this month's spend cannot be read in full; None when the work
+        may go ahead. The warnings name attempts that could not be priced.
+        `what` names the next spend in the detail (an attempt, a review turn)."""
         agent = requested_by(run)
         caps = ((self.policy or {}).get("budget") or {}).get("monthly_usd_by_agent") or {}
         if not isinstance(agent, str) or agent not in caps:
@@ -380,12 +386,12 @@ class Conductor:
                 f"{', '.join(rid for rid, _ in unreadable)} failed to load ({unreadable[0][1]}); "
                 "repair or remove these runs (a run that was only locked needs no repair), then resume the unit"
             )), warnings
-        projected = projected_attempt_usd(selection.estimated_cost_usd, tier, self.tier_costs)
         cap = float(caps[agent])
         if spent + projected > cap + 1e-9:
+            nxt = "" if what == "attempt" else f" for the next {what}"
             return ("agent_monthly_cap_exceeded", (
                 f"agent {agent} monthly cap {cap:.2f} USD for {month}: month to date {spent:.4f} USD plus "
-                f"projected {projected:.4f} USD exceeds the cap")), warnings
+                f"projected {projected:.4f} USD{nxt} exceeds the cap")), warnings
         return None, warnings
 
     def assign_unit(self, run_id, unit_id, worker_id=None, *, large_context=False):
@@ -414,6 +420,8 @@ class Conductor:
             return self._needs_user(run_id, unit_id, "no_eligible_runner", "; ".join(selection.reasons), op)
         refusal, cap_warnings = self._agent_cap_refusal(run, tier, selection)
         if refusal:
+            self.manager.annotate_unit(run_id, self.id, unit_id, "agent_cap", {"stage": "author",
+                                                                                "at": iso(self.clock())})
             res = self._needs_user(run_id, unit_id, refusal[0], refusal[1], op)
             res["warnings"] = list(res.get("warnings") or []) + cap_warnings
             return res

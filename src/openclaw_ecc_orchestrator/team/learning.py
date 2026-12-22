@@ -230,10 +230,20 @@ class Steward:
             self.file_catalog_lessons()
         return record
 
+    def _restore(self, before_pass):
+        """Offer a refused pass's lessons again once the cap allows (issue #94)."""
+        for key, value in before_pass.items():
+            if value is None:
+                self.state.pop(key, None)
+            else:
+                self.state[key] = value
+        self.d._save()
+
     def _pass(self, lessons, final):
         repo = self.d.c.worktrees.repo
         target = self.d.c.target
         n = len(self.state["runs"]) + 1
+        before_pass = {k: self.state.get(k) for k in ("seen", "merged_at_last")}
         self.state["seen"] = int(self.state.get("seen", 0)) + len(lessons)
         self.state["merged_at_last"] = sum(1 for u in self.d.run()["units"].values() if u["state"] == "merged")
         record = {"n": n, "at": iso(self.d.clock()), "lessons": [x["id"] for x in lessons], "final": final}
@@ -255,6 +265,13 @@ class Steward:
         if choice is None:
             return self._record(dict(record, status="skipped: no coding runner for the steward"))
         roles = sorted({x.get("role") for x in rest if x.get("role")})
+        from .review import AgentCapRefused  # review imports this module
+        try:
+            # Before the branch and worktree exist: a refused pass leaves nothing to clean up (issue #94).
+            self.d.step._check_agent_cap("steward", choice, self.d.run_id)
+        except AgentCapRefused:
+            self._restore(before_pass)
+            raise
         tip = git_out(["rev-parse", f"refs/heads/{target}"], repo)
         branch = f"ecc/{self.d.run_id}/practices-{n}"
         path = os.path.join(self.d.step.worktree_root, "_practices", f"{self.d.run_id}-{n}")

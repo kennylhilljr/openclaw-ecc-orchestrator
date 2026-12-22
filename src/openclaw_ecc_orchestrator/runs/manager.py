@@ -33,7 +33,7 @@ ATTENTION_STATES = {S.NEEDS_USER, S.INTERRUPTED, S.BLOCKED}
 # validating the document, because the verifying transition trusts it.
 ANNOTATION_KEYS = {"verification", "review", "merge", "conflicts", "notes", "escalation", "health",
                    "last_failure", "handoff_repair", "team", "budget_grant",
-                   "skills_pass"}
+                   "skills_pass", "agent_cap"}
 
 
 class _Tx:
@@ -75,6 +75,8 @@ def _apply_event(doc, event):
         raise RunError("event log does not start with run.created")
     if event.get("type") == "run.metadata_updated":
         doc["metadata"] = copy.deepcopy(data["metadata"])
+    elif event.get("type") == "run.team_spend_recorded":
+        doc.setdefault("metadata", {}).setdefault("team_spend", []).append(copy.deepcopy(data["entry"]))
     if "unit" in data and "unit_id" in data:
         doc["units"][data["unit_id"]] = copy.deepcopy(data["unit"])
     if "lease" in data:
@@ -467,6 +469,9 @@ class RunManager:
             agent = (old.get("metadata") or {}).get("requested_by_agent")
             if agent:  # a revised plan stays attributed to the agent that asked for the run
                 doc["metadata"]["requested_by_agent"] = agent
+            spend = (old.get("metadata") or {}).get("team_spend")
+            if spend:  # team turns already paid for keep counting toward the monthly cap
+                doc["metadata"]["team_spend"] = copy.deepcopy(spend)
             doc["metadata"]["replaced"] = list((old.get("metadata") or {}).get("replaced") or []) + [
                 {"plan_sha256": old["plan_sha256"], "at": iso(self.clock())}]
             summary = dict(summary, replaced_plan_sha256=old["plan_sha256"])
@@ -554,6 +559,18 @@ class RunManager:
             return {"data": {"requested_by_agent": agent}}
 
         return self._mutate(run_id, "run.set_requested_by_agent", conductor_id, fn, dry_run=dry_run)
+
+    def record_team_spend(self, run_id, conductor_id, entry, dry_run=False):
+        """Append one team turn (a reviewer, QA, product owner or other team
+        role) to the run's `metadata.team_spend`, so the monthly cap of the
+        run's agent counts it (docs/routing.md, "Monthly caps per agent")."""
+        def fn(run, tx):
+            item = copy.deepcopy(dict(entry))
+            run.setdefault("metadata", {}).setdefault("team_spend", []).append(item)
+            tx.add("run.team_spend_recorded", {"entry": copy.deepcopy(item)})
+            return {"data": {"entry": item}}
+
+        return self._mutate(run_id, "run.record_team_spend", conductor_id, fn, dry_run=dry_run)
 
     def _routing_record(self, run, unit, unit_id, routing):
         """Classify the plan unit and merge the caller's runner selection.

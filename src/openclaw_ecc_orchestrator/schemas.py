@@ -1205,7 +1205,7 @@ def _repository_policy_schema() -> dict:
                         "type": "object",
                         "propertyNames": {"pattern": AGENT_ID_PATTERN},
                         "additionalProperties": {"type": "number", "minimum": 0},
-                        "description": "Optional USD cap per OpenClaw agent id and calendar month (UTC). Counts the author attempts of runs whose metadata.requested_by_agent names the agent.",
+                        "description": "Optional USD cap per OpenClaw agent id and calendar month (UTC). Counts the author attempts and team turns (reviewers, QA, product owners) of runs whose metadata.requested_by_agent names the agent.",
                     },
                 },
             },

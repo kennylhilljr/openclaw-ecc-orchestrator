@@ -678,6 +678,14 @@ def execute_cleanup(ctx, plan):
 
 # == resume ==
 REVIEW_STALLS = ("no_qualified_reviewer", "no_qualified_verifier", "verifier_inconclusive")
+AGENT_CAP_STOPS = ("agent_monthly_cap_exceeded", "agent_spend_unavailable")
+
+
+def _review_cap_stop(unit, head):
+    """A unit the monthly cap stopped in its team review (issue #94), on the
+    head that review was for."""
+    cap = (unit.get("annotations") or {}).get("agent_cap") or {}
+    return unit.get("last_reason") in AGENT_CAP_STOPS and cap.get("stage") == "review" and cap.get("head") == head
 
 
 def plan_resume(ctx):
@@ -705,8 +713,10 @@ def plan_resume(ctx):
         fail(op, "unit_stopped", f"unit {a.unit} is {unit['state']}; resume takes a unit in needs_user or failed")
     ann = unit.get("annotations") or {}
     head = (ann.get("verification") or {}).get("head")
-    if unit.get("last_reason") in REVIEW_STALLS and head and unit["state"] == S.NEEDS_USER:
-        # The code passed its gates; only the team review stalled (no provider answered).
+    if (unit.get("last_reason") in REVIEW_STALLS or _review_cap_stop(unit, head)) and head \
+            and unit["state"] == S.NEEDS_USER:
+        # The code passed its gates; only the team review stalled (no provider
+        # answered, or the agent's monthly cap stopped it).
         doc = base_doc(op, run_id=a.run_id, unit_id=a.unit, unit_state=unit["state"],
                        last_reason=unit.get("last_reason"), target=S.REVIEWING, verified_head=head)
         return Plan(doc, checks=[check("unit_stopped", True, unit["state"]),
