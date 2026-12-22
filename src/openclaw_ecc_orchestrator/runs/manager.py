@@ -73,6 +73,8 @@ def _apply_event(doc, event):
         doc = copy.deepcopy(data["run"])
     elif doc is None:
         raise RunError("event log does not start with run.created")
+    if event.get("type") == "run.metadata_updated":
+        doc["metadata"] = copy.deepcopy(data["metadata"])
     if "unit" in data and "unit_id" in data:
         doc["units"][data["unit_id"]] = copy.deepcopy(data["unit"])
     if "lease" in data:
@@ -395,6 +397,9 @@ class RunManager:
             if holder:
                 return envelope(op, ok=False, checks=[check("lease_held", False, f"lease held by {holder!r}")])
             doc["created_at"] = old["created_at"]
+            agent = (old.get("metadata") or {}).get("requested_by_agent")
+            if agent:  # a revised plan stays attributed to the agent that asked for the run
+                doc["metadata"]["requested_by_agent"] = agent
             doc["metadata"]["replaced"] = list((old.get("metadata") or {}).get("replaced") or []) + [
                 {"plan_sha256": old["plan_sha256"], "at": iso(self.clock())}]
             summary = dict(summary, replaced_plan_sha256=old["plan_sha256"])
@@ -463,6 +468,25 @@ class RunManager:
             self._set_state(run, tx, unit_id, target, conductor_id, reason)
             return {"data": {"unit_id": unit_id, "state": target}}
         return self._mutate(run_id, "unit.transition", conductor_id, fn, dry_run)
+
+    def set_requested_by_agent(self, run_id, conductor_id, agent, dry_run=False):
+        """Attribute the run to the OpenClaw agent that asked for it. Set once:
+        another agent's id is refused, so spend cannot move between caps."""
+        def fn(run, tx):
+            if not schemas.valid_agent_id(agent):
+                raise RunError(f"invalid agent id {agent!r}")
+            meta = run.setdefault("metadata", {})
+            current = meta.get("requested_by_agent")
+            if current and current != agent:
+                return {"ok": False, "data": {"requested_by_agent": current},
+                        "checks": [check("requested_by_agent_unchanged", False,
+                                         f"run {run_id} was requested by {current}, not {agent}")]}
+            if current != agent:
+                meta["requested_by_agent"] = agent
+                tx.add("run.metadata_updated", {"metadata": copy.deepcopy(meta)})
+            return {"data": {"requested_by_agent": agent}}
+
+        return self._mutate(run_id, "run.set_requested_by_agent", conductor_id, fn, dry_run=dry_run)
 
     def _routing_record(self, run, unit, unit_id, routing):
         """Classify the plan unit and merge the caller's runner selection.

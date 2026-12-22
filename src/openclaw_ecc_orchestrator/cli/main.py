@@ -15,7 +15,7 @@ import tempfile
 import time
 import uuid
 
-from .. import __version__
+from .. import __version__, schemas
 from ..plugin.approvals import plan_digest
 from ..plugin.summary import summarize_required_user_actions
 from ..runs.envelope import SCHEMA_VERSION, check, envelope
@@ -51,6 +51,12 @@ class _Parser(argparse.ArgumentParser):
 def _id(value):
     if not valid_id(value):
         raise argparse.ArgumentTypeError(f"invalid identifier {value!r} (letters, digits, . _ -; no '..')")
+    return value
+
+
+def _agent(value):
+    if not schemas.valid_agent_id(value):
+        raise argparse.ArgumentTypeError(f"invalid agent id {value!r} (lowercase letters, digits, _ -)")
     return value
 
 
@@ -190,6 +196,9 @@ def build_parser():
     p.add_argument("--max-cost-usd", dest="max_cost_usd", type=_nonneg_float,
                    help="stop when the drive has spent this much (default: the policy's max_cost_usd_total)")
     p.add_argument("--max-hours", dest="max_hours", type=_nonneg_float, help="stop after this many hours")
+    p.add_argument("--agent", dest="agent", type=_agent,
+                   help="OpenClaw agent that asked for this drive; recorded on the run and counted against the "
+                        "policy's budget.monthly_usd_by_agent")
     p.add_argument("--runner-command-json", dest="runner_command_json",
                    help="TEST ONLY: JSON argv replacing every coder command; needs --allow-test-runner")
     p.add_argument("--allow-test-runner", dest="allow_test_runner", action="store_true")

@@ -40,6 +40,7 @@ class AttemptOutcome:
     model: str | None = None
     usage: Mapping[str, Any] | None = None
     reason: str = ""
+    at: str | None = None  # UTC ISO 8601; dates the attempt for monthly caps
 
 
 def owner_grant(unit_record: Mapping[str, Any] | None) -> int:
@@ -75,7 +76,8 @@ def replay(ctrl: "EscalationController", attempts, grant: int = 0,
             passed=bool(attempt.get("passed")), objective_failure=bool(attempt.get("objective_failure")),
             cost_usd=float(attempt.get("cost_usd") or 0.0), elapsed_seconds=attempt.get("elapsed_seconds"),
             runner=attempt.get("runner"), model=attempt.get("model"), usage=attempt.get("usage"),
-            reason=attempt.get("reason") or ""))
+            reason=attempt.get("reason") or "",
+            at=attempt.get("at") if isinstance(attempt.get("at"), str) else None))
     ctrl.spend_reserve()
     return ctrl
 
@@ -190,13 +192,16 @@ class EscalationController:
         self.attempts_at_tier += 1
         self.spent += float(outcome.cost_usd)
         self.spent_at_tier += float(outcome.cost_usd)
-        self.history.append({
+        entry = {
             "tier": self.tier, "attempt": self.attempts_at_tier, "kind": kind,
             "runner": outcome.runner, "model": outcome.model, "passed": outcome.passed,
             "objective_failure": outcome.objective_failure, "reason": outcome.reason,
             "cost_usd": float(outcome.cost_usd), "elapsed_seconds": elapsed,
             "usage": dict(outcome.usage) if outcome.usage else None,
-        })
+        }
+        if outcome.at is not None:
+            entry["at"] = outcome.at
+        self.history.append(entry)
         if self.escalations and self.escalations[-1]["target_runner"] is None \
                 and self.escalations[-1]["to_tier"] == self.tier:
             self.escalations[-1]["target_runner"] = outcome.runner

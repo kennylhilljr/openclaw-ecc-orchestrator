@@ -1,0 +1,30 @@
+"""docs/routing.md and docs/cli.md describe the per-agent monthly caps (issue #92)."""
+
+import os
+import unittest
+
+DOCS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "docs")
+
+
+def read(name):
+    with open(os.path.join(DOCS, name), encoding="utf-8") as fh:
+        return fh.read()
+
+
+class MonthlyCapDocsTests(unittest.TestCase):
+    def test_routing(self):
+        _, found, rest = read("routing.md").partition("\n## Monthly caps per agent\n")
+        self.assertTrue(found)
+        section = rest.split("\n## ", 1)[0]
+        for text in ("monthly_usd_by_agent", "requested_by_agent", "agent_monthly_cap_exceeded",
+                     "agent_spend_unavailable", "tier_costs", "issues/94", "issues/95", "interactive", "`agent <id>`"):
+            self.assertIn(text, section)
+
+    def test_cli(self):
+        text = read("cli.md")
+        self.assertIn("`agent <id>`", text)
+        self.assertIn("routing.md#monthly-caps-per-agent", text)
+
+
+if __name__ == "__main__":
+    unittest.main()
