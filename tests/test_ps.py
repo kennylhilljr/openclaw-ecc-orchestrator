@@ -16,9 +16,13 @@ TESTS = Path(__file__).resolve().parent
 REASON = "ps is not permitted in this sandbox"
 GUARDED = {
     "test_process_health": {("SignalSourceTests", "test_real_group_snapshot_sees_self_group"),
-                            ("RealProcessTests", "test_sleeping_silent_child_becomes_hung")},
+                            ("RealProcessTests", "test_sleeping_silent_child_becomes_hung"),
+                            ("RealProcessTests", "test_wait_returns_only_after_a_slow_hung_callback"),
+                            ("RealProcessTests", "test_wait_with_a_deadline_raises_until_the_hung_callback_returns"),
+                            ("RealProcessTests", "test_stuck_callback_is_waited_for_at_most_the_grace")},
     "test_conductor_health": {("ConductorHealthTests", "test_hung_gate_fails_verification_with_events"),
-                              ("ConductorHealthTests", "test_hung_runner_is_cancelled_and_failed_with_reason_hung")},
+                              ("ConductorHealthTests", "test_hung_runner_is_cancelled_and_failed_with_reason_hung"),
+                              ("ConductorHealthTests", "test_wait_unit_returns_after_a_slow_hung_health_write")},
     "test_gates": {("GateTests", "test_hung_gate_is_cancelled_by_health_checks")},
     "test_runners_cli_flags": {("DefaultCancelRunnerTests", "test_kills_grandchildren_and_skips_non_event_lines")},
     "test_runs_manager": {("ResumeTests", "test_resume_marks_dead_process_interrupted_and_keeps_live")},

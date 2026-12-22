@@ -85,6 +85,26 @@ class ConductorHealthTests(IntegrationBase):
         attempts = unit["annotations"]["escalation"]["attempts"]
         self.assertEqual(attempts[-1]["reason"], "hung")
 
+    @unittest.skipUnless(ps_permitted(), "ps is not permitted in this sandbox")
+    def test_wait_unit_returns_after_a_slow_hung_health_write(self):
+        # Issue #100: a delayed `hung` annotation must land before wait_unit returns.
+        c, m, _ = self.conductor_with_health()
+        original = m.annotate_unit
+
+        def slow_annotate(run_id, conductor_id, unit_id, key, value):
+            if key == "health" and value.get("state") == "hung":
+                time.sleep(1.5)
+            return original(run_id, conductor_id, unit_id, key, value)
+        m.annotate_unit = slow_annotate
+        self.ok(c.create_run(plan(work_unit("u1", files=["a.txt"])), run_id="r1"))
+        self.ok(c.assign_unit("r1", "u1"))
+        self.ok(c.start_unit("r1", "u1", self.argv("sleep:60")))
+        res = c.wait_unit("r1", "u1")
+        self.assertFalse(res["ok"])
+        unit = m.load("r1")["units"]["u1"]
+        self.assertEqual((unit["state"], unit["last_reason"]), ("failed", "hung"))
+        self.assertEqual(unit["annotations"]["health"]["state"], "hung")
+
     def test_minutes_budget_emits_long_running_and_never_cancels(self):
         c, m, _ = self.conductor_with_health()
         unit = work_unit("u1", files=["a.txt"], budget={"minutes": 0.01})  # 0.6 seconds
