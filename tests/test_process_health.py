@@ -313,10 +313,12 @@ class RealProcessTests(unittest.TestCase):
         self.assertTrue(res["hung"], res)
         self.assertEqual(seen[-1], H.HUNG)
 
+    @unittest.skipUnless(ps_permitted(), "ps is not permitted in this sandbox")
     def test_stuck_callback_is_waited_for_at_most_the_grace(self):
-        release = threading.Event()
+        release, started = threading.Event(), threading.Event()
 
         def stuck_on_check(result):
+            started.set()
             release.wait(30)
         cfg = H.HealthConfig(settings=H.HealthSettings.for_tests(0.1, 1000), on_check=stuck_on_check)
         with mock.patch.object(supervisor_module, "HEALTH_CALLBACK_GRACE", 0.5):
@@ -324,7 +326,10 @@ class RealProcessTests(unittest.TestCase):
             res = self.sup.run([PY, "-c", "import time; time.sleep(0.4)"], cwd=self.tmp, health=cfg)
             took = time.monotonic() - start
         release.set()
+        self.assertTrue(started.is_set())
         self.assertEqual(res["exit_code"], 0)
+        # The child exits after 0.4 s; wait() then holds for the 0.5 s grace.
+        self.assertGreaterEqual(took, 0.85)
         self.assertLess(took, 5)
 
     def test_cpu_busy_child_is_not_hung(self):
