@@ -230,6 +230,15 @@ class Steward:
             self.file_catalog_lessons()
         return record
 
+    def _restore(self, before_pass):
+        """Offer a refused pass's lessons again once the cap allows (issue #94)."""
+        for key, value in before_pass.items():
+            if value is None:
+                self.state.pop(key, None)
+            else:
+                self.state[key] = value
+        self.d._save()
+
     def _pass(self, lessons, final):
         repo = self.d.c.worktrees.repo
         target = self.d.c.target
@@ -256,6 +265,13 @@ class Steward:
         if choice is None:
             return self._record(dict(record, status="skipped: no coding runner for the steward"))
         roles = sorted({x.get("role") for x in rest if x.get("role")})
+        from .review import AgentCapRefused  # review imports this module
+        try:
+            # Before the branch and worktree exist: a refused pass leaves nothing to clean up (issue #94).
+            self.d.step._check_agent_cap("steward", choice, self.d.run_id)
+        except AgentCapRefused:
+            self._restore(before_pass)
+            raise
         tip = git_out(["rev-parse", f"refs/heads/{target}"], repo)
         branch = f"ecc/{self.d.run_id}/practices-{n}"
         path = os.path.join(self.d.step.worktree_root, "_practices", f"{self.d.run_id}-{n}")
@@ -268,18 +284,8 @@ class Steward:
             prompt = P.steward_prompt(rest, ownership, self.cfg["ledger"], ", ".join(self.cfg["spec_paths"]),
                                       catalog=catalog)
             self.d.progress(f"practices {n}: steward ({choice['runner']}) on {len(rest)} lesson(s)")
-            from .review import AgentCapRefused  # review imports this module
-            try:
-                turn = self.d.step._turn("steward", choice, prompt, path, True, self.d.run_id, f"_practices-{n}",
-                                         float(self.cfg["timeout_minutes"]) * 60)
-            except AgentCapRefused:
-                # Nothing was paid for: offer these lessons again once the cap allows (issue #94).
-                for key, value in before_pass.items():
-                    if value is None:
-                        self.state.pop(key, None)
-                    else:
-                        self.state[key] = value
-                raise
+            turn = self.d.step._turn("steward", choice, prompt, path, True, self.d.run_id, f"_practices-{n}",
+                                     float(self.cfg["timeout_minutes"]) * 60)
             head = git_out(["rev-parse", "HEAD"], path)
             report = _steward_line(turn.get("text"))
             record.update(steward=choice["runner"], branch=branch, head=head, applied=report.get("applied"),

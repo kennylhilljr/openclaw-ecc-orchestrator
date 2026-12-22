@@ -11,6 +11,7 @@ try:
     from ._units import work_unit
     from .test_team_drive import DriveBase
     from . import test_team_learning as TL
+    from ._integration import git
     from .test_team_review import TeamBase
 except ImportError:  # discovered as a top level module
     from _integration import IntegrationBase
@@ -18,6 +19,7 @@ except ImportError:  # discovered as a top level module
     from _units import work_unit
     from test_team_drive import DriveBase
     import test_team_learning as TL
+    from _integration import git
     from test_team_review import TeamBase
 
 from openclaw_ecc_orchestrator.cli import commands as CMD
@@ -211,19 +213,23 @@ class StewardCapTests(TL.StewardTests):
     def test_a_refused_steward_keeps_its_lessons_pending(self):
         self.write_steward(["AGENTS.md", ".agents/LESSONS.md"])
         drive = self.make(self.units2(), team=self.team())
-        real = drive.step._turn
-
-        def turn(role, *args, **kw):
+        def refuse_steward(role, choice, run_id):
             if role == "steward":
                 raise AgentCapRefused("agent_monthly_cap_exceeded", "agent worker monthly cap 1.00 USD")
-            return real(role, *args, **kw)
 
-        drive.step._turn = turn
+        drive.step._check_agent_cap = refuse_steward
         res = drive.go()
         self.assertEqual(res["data"]["stop"], "agent_monthly_cap_exceeded")
         learning = self.drive_state()["learning"]
         self.assertEqual(learning["seen"], 0)
         self.assertTrue(drive.steward.pending())
+        self.assertNotIn("steward", [r for r, _ in self.calls])
+        self.assertEqual(git(self.repo, "branch", "--list", "ecc/r1/practices-*"), "")
+        # Once the cap allows it, the next drive runs the same pass.
+        del drive.step._check_agent_cap
+        res = drive.go()
+        self.assertTrue(res["ok"], json.dumps(res, indent=1, default=str)[:3000])
+        self.assertEqual(self.drive_state()["learning"]["runs"][0]["status"], "merged")
 
 
 for _name in [n for n in dir(TL.StewardTests) if n.startswith("test_")]:
