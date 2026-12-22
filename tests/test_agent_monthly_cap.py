@@ -149,6 +149,21 @@ class AssignTests(IntegrationBase):
             res = self.ok(self.assign("r-new", "worker"))
         self.assertEqual(len([w for w in res["warnings"] if "r-old" in w and "tier_costs" in w]), 2)
 
+    def test_refusals_carry_the_warnings_too(self):
+        self.start({"worker": 0})
+        self.c.tier_costs = {3: 1.0}  # prices neither recorded attempt
+        with self.assertLogs("openclaw_ecc_orchestrator.runs.conductor", "WARNING"), \
+                mock.patch("openclaw_ecc_orchestrator.runs.conductor.projected_attempt_usd", return_value=1.0):
+            res = self.assign("r-new", "worker")
+        self.assert_refused(res, "r-new", "agent_monthly_cap_exceeded")
+        self.assertTrue([w for w in res["warnings"] if "r-old" in w], res["warnings"])
+        self.new_run("r-bad", "worker")
+        self.ok(self.m.annotate_unit("r-bad", "c1", "u1", "escalation", {"attempts": ["not an object"]}))
+        with self.assertLogs("openclaw_ecc_orchestrator.runs.conductor", "WARNING"):
+            res = self.assign("r-new2", "worker")
+        self.assert_refused(res, "r-new2", "agent_spend_unavailable")
+        self.assertTrue([w for w in res["warnings"] if "r-old" in w], res["warnings"])
+
     def test_directory_without_a_run_is_ignored(self):
         self.start({"worker": 100})
         with self.assertRaises(RunError):

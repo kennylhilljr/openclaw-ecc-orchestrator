@@ -371,14 +371,14 @@ class Conductor:
                 continue
             spent += usd
             warnings += notes
+        for note in warnings:
+            log.warning(note)
         if unreadable:
             return ("agent_spend_unavailable", (
                 f"agent {agent} has a monthly cap, but its spend for {month} cannot be read: "
                 f"{', '.join(rid for rid, _ in unreadable)} failed to load ({unreadable[0][1]}); "
                 "repair or remove these runs (a run that was only locked needs no repair), then resume the unit"
             )), warnings
-        for note in warnings:
-            log.warning(note)
         projected = projected_attempt_usd(selection.estimated_cost_usd, tier, self.tier_costs)
         cap = float(caps[agent])
         if spent + projected > cap + 1e-9:
