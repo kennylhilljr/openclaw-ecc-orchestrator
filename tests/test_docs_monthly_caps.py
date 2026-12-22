@@ -1,4 +1,4 @@
-"""docs/routing.md and docs/cli.md describe the per-agent monthly caps (issues #92 and #94)."""
+"""docs/routing.md and docs/cli.md describe the per-agent monthly caps (issues #92, #94 and #98)."""
 
 import os
 import unittest
@@ -22,6 +22,10 @@ class MonthlyCapDocsTests(unittest.TestCase):
             self.assertIn(text, section)
         gaps = section.split("Known gaps:", 1)[1]
         self.assertNotIn("issues/94", gaps)  # reviewer, QA and product owner turns are counted (issue #94)
+        # Cancelled, stopped and running author attempts are counted (issue #98).
+        for text in ("spend", "cancel", "shared_git_state_changed", "running"):
+            self.assertIn(text, section)
+        self.assertNotIn("issues/98", section)
 
     def test_cli(self):
         text = read("cli.md")

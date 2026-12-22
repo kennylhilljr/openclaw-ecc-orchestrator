@@ -622,6 +622,13 @@ class RunManager:
         unit["attempts"] += 1
         by_tier = unit.setdefault("attempts_by_tier", {})
         by_tier[str(record["tier"])] = int(by_tier.get(str(record["tier"]), 0)) + 1
+        # Dated spend entry for the agent's monthly cap (issue #98). Written with
+        # the attempt counter, so a drive that checks the cap while this attempt
+        # runs already counts it; the conductor closes it when the attempt ends.
+        unit.setdefault("spend", []).append({
+            "attempt": unit["attempts"], "tier": record["tier"], "runner": record["runner"],
+            "estimated_cost_usd": (routing or {}).get("estimated_cost_usd"), "at": iso(self.clock()),
+            "ended_at": None, "cost_usd": None, "reason": None, "ran": None})
         unit["owner"] = worker_id
         unit["routing"] = record
         self._set_state(run, tx, unit_id, S.ASSIGNED, conductor_id, reason="assigned")
@@ -833,6 +840,27 @@ class RunManager:
             return {"data": {"minutes_used": unit["minutes_used"], "cost_usd": unit["cost_usd"],
                              "over_minutes_budget": over_minutes, "over_cost_budget": over_cost}}
         return self._mutate(run_id, "unit.record_usage", conductor_id, fn)
+
+    def end_attempt_spend(self, run_id, conductor_id, unit_id, attempt, cost_usd, reason, ran=True):
+        """Close the spend entry of attempt number `attempt` with its reported
+        cost. Idempotent: an entry that is already closed, or an attempt with
+        no entry (dispatched before entries existed), is left unchanged and
+        `data.ended` is False. `ran=False` marks an attempt whose runner never
+        started, which costs nothing. Spend entries feed only the monthly cap
+        (docs/routing.md, "Monthly caps per agent")."""
+        def fn(run, tx):
+            unit = self._unit(run, unit_id)
+            if float(cost_usd) < 0:
+                raise RunError("cost must be non-negative")
+            entries = unit.get("spend") if isinstance(unit.get("spend"), list) else []
+            entry = next((e for e in reversed(entries) if isinstance(e, dict) and e.get("attempt") == attempt), None)
+            if entry is None or entry.get("ended_at") is not None:
+                return {"data": {"ended": False}}
+            entry.update({"ended_at": iso(self.clock()), "cost_usd": float(cost_usd), "reason": reason,
+                          "ran": bool(ran)})
+            self._touch(run, tx, unit_id)
+            return {"data": {"ended": True, "entry": copy.deepcopy(entry)}}
+        return self._mutate(run_id, "unit.end_attempt_spend", conductor_id, fn)
 
     def resume(self, run_id, conductor_id, dry_run=False, ttl=None):
         """Rebuild state, take the lease, and mark dead in-flight units interrupted."""

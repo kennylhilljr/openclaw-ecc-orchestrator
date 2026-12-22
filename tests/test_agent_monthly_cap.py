@@ -1,4 +1,4 @@
-"""Conductor.assign_unit refuses an attempt over the agent's monthly cap (issue #92)."""
+"""Conductor.assign_unit refuses an attempt over the agent's monthly cap (issues #92 and #98)."""
 
 import importlib
 import importlib.util
@@ -64,6 +64,57 @@ class TallyTests(unittest.TestCase):
         for args, expected in (((0.2, 1, {1: 0.6}), 0.6), ((0.9, 1, {1: 0.6}), 0.9), ((None, 2, {}), 0.0)):
             with self.subTest(args):
                 self.assertEqual(self.b.projected_attempt_usd(*args), expected)
+
+    # Spend entries (issue #98): one per assignment, closed when the attempt ends.
+
+    def spent(self, *entries, attempts=(), **kw):
+        doc = run(*attempts, **kw)
+        doc["units"]["u1"]["spend"] = list(entries)
+        return doc
+
+    @staticmethod
+    def entry(at=DEC, ended=True, cost=None, ran=True, tier=1, estimate=None):
+        return {"attempt": 1, "tier": tier, "runner": "claude", "estimated_cost_usd": estimate, "at": at,
+                "ended_at": at if ended else None, "cost_usd": cost, "reason": "runner_finished" if ended else None,
+                "ran": ran if ended else None}
+
+    def test_open_entry_counts_at_the_larger_projection(self):
+        self.assertEqual(self.tally(self.spent(self.entry(ended=False, estimate=0.9))), (0.9, []))
+        self.assertEqual(self.tally(self.spent(self.entry(ended=False, estimate=0.2))), (0.6, []))
+
+    def test_open_entry_without_any_estimate_warns(self):
+        usd, warnings = self.tally(self.spent(self.entry(ended=False, tier=2)))
+        self.assertEqual((usd, len(warnings)), (0.0, 1))
+        self.assertIn("running", warnings[0])
+
+    def test_closed_entry_counts_at_its_cost(self):
+        self.assertEqual(self.tally(self.spent(self.entry(cost=0.35))), (0.35, []))
+
+    def test_closed_entry_without_cost_counts_at_the_tier_estimate(self):
+        self.assertEqual(self.tally(self.spent(self.entry(cost=0.0))), (0.6, []))
+
+    def test_entry_whose_runner_never_started_counts_zero(self):
+        self.assertEqual(self.tally(self.spent(self.entry(cost=0.0, ran=False))), (0.0, []))
+
+    def test_entry_counts_in_the_month_of_its_dispatch(self):
+        doc = self.spent(self.entry(at="2026-11-30T23:59:00+00:00", cost=1.0))
+        self.assertEqual(self.tally(doc, month="2026-11")[0], 1.0)
+        self.assertEqual(self.tally(doc, month="2026-12")[0], 0.0)
+
+    def test_escalation_attempts_before_the_first_entry_still_count_once(self):
+        old = {"tier": 1, "cost_usd": 1.0, "at": "2026-12-01T00:00:00+00:00"}
+        new = {"tier": 1, "cost_usd": 0.25, "at": "2026-12-06T00:00:00+00:00"}  # also in its spend entry
+        doc = self.spent(self.entry(at="2026-12-05T00:00:00+00:00", cost=0.25), attempts=(old, new))
+        self.assertEqual(self.tally(doc)[0], 1.25)
+
+    def test_malformed_spend_raises(self):
+        self.assertEqual(self.tally(self.spent()), (0.0, []))  # an empty list is fine
+        doc = run()
+        doc["units"]["u1"]["spend"] = {"attempt": 1}
+        with self.assertRaises(TypeError):
+            self.tally(doc)
+        with self.assertRaises(AttributeError):
+            self.tally(self.spent("not an object"))
 
 
 class AssignTests(IntegrationBase):
