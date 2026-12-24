@@ -31,10 +31,6 @@ def plan_with(command):
     return plan
 
 
-def codes(plan):
-    return [f["code"] for f in lint_plan(plan, target_paths=[])["findings"]]
-
-
 class VacuousReasonTest(unittest.TestCase):
     def test_commands_that_cannot_fail(self):
         for command in ("true", ":", "echo ok", "exit 0", "echo a && echo b",
@@ -79,7 +75,38 @@ class VacuousLintTest(unittest.TestCase):
 
     def test_representative_plan_has_no_new_finding(self):
         plan = json.loads(FIXTURE.read_text())
-        self.assertNotIn("acceptance.vacuous", codes(plan))
+        # Expected findings and digests were recorded from the linter before the
+        # REQ-PLAN-002 change. Do not regenerate them just to make this pass.
+        cases = (
+            (
+                ["schemas/work_unit.schema.json", "docs/runtime.md"],
+                [],
+                "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+            ),
+            (
+                [],
+                [
+                    {
+                        "code": "acceptance.path_missing",
+                        "message": "acceptance path 'docs/runtime.md' does not match the target-tree snapshot",
+                        "unit_ids": ["consume-schema"],
+                        "paths": ["docs/runtime.md"],
+                    },
+                    {
+                        "code": "acceptance.path_missing",
+                        "message": "acceptance path 'schemas/work_unit.schema.json' does not match the target-tree snapshot",
+                        "unit_ids": ["generate-schema"],
+                        "paths": ["schemas/work_unit.schema.json"],
+                    },
+                ],
+                "5e2bff4a2fe88b0da388127a7daa23bc8c4edf8513c2a342d34d49f1958c0eb3",
+            ),
+        )
+        for target_paths, findings, digest in cases:
+            with self.subTest(target_paths=target_paths):
+                result = lint_plan(plan, target_paths=target_paths)
+                self.assertEqual(result["findings"], findings)
+                self.assertEqual(result["finding_digest"], digest)
 
 
 class PytestStyleBridgeTest(unittest.TestCase):
