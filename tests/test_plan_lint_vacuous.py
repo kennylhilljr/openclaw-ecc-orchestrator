@@ -9,6 +9,7 @@ import copy
 import inspect
 import json
 import pathlib
+import shlex
 import sys
 import tempfile
 import unittest
@@ -40,7 +41,16 @@ class VacuousReasonTest(unittest.TestCase):
 
     def test_masked_failures(self):
         for command in ("python3 -m unittest || true", "pytest -q ; true",
-                        "make test || :", "npm test || exit 0"):
+                        "make test || :", "npm test || exit 0",
+                        "pytest -q ; echo done", "npm test || echo failed",
+                        "make test ; printf ok", "pytest | true", "pytest & true",
+                        "pytest || (true)", "bash -c 'pytest || true'",
+                        "grep -q needle file.txt || echo missing",
+                        "pytest ||(true)", "(pytest; true)", "{ pytest; true; }",
+                        "pytest &", "pytest ; true ;", "pytest\ntrue",
+                        "pytest && echo ok || echo bad",
+                        "/bin/sh -c 'pytest; echo done'", "bash -lc 'pytest || true'",
+                        "env CI=1 bash -c 'pytest || true'"):
             with self.subTest(command=command):
                 self.assertIn("hides the failure", _vacuous_reason(command))
 
@@ -48,9 +58,59 @@ class VacuousReasonTest(unittest.TestCase):
         for command in ("python3 -m unittest", "pytest -q tests/test_x.py",
                         "npm test", "python3 -c 'print(1)'",
                         "python3 -m unittest && echo done",
-                        "grep -q needle file.txt || echo missing",
-                        "test -f docs/x.md", "echo 'a && b' | grep -q b"):
+                        "test -f docs/x.md", "echo 'a && b' | grep -q b",
+                        "cd app && pytest -q", "pytest -q | grep passed",
+                        "echo start && pytest", "pytest || exit 1",
+                        "pytest || { echo failed; exit 1; }", "pytest; exit $?",
+                        "pytest || true; npm test", "(pytest || true) && npm test",
+                        "pytest -q 2>&1", "grep -q ';' echo", "pytest -q # || true",
+                        "bash -c 'cd app && pytest'",
+                        "bash -c 'set -e; pytest; echo done'",
+                        "bash -ec 'pytest; echo done'",
+                        "bash -c 'set -o pipefail; pytest | true'"):
             with self.subTest(command=command):
+                self.assertIsNone(_vacuous_reason(command))
+
+    def test_commands_that_always_fail_say_so(self):
+        for command in ("exit 1", "echo x; exit 1"):
+            with self.subTest(command=command):
+                reason = _vacuous_reason(command)
+                self.assertIn("always fails and runs no check", reason)
+                self.assertNotIn("cannot fail", reason)
+
+    def test_messages_for_flagged_commands_are_unchanged(self):
+        for command, reason in (
+            ("", "the command is empty"),
+            ("# only a comment", "the command is empty"),
+            ("pytest -q ; true",
+             "a trailing '; true' hides the failure of the command before it"),
+            ("make test || :",
+             "a trailing '|| :' hides the failure of the command before it"),
+            ("npm test || exit 0",
+             "a trailing '|| exit 0' hides the failure of the command before it"),
+            ("echo a && echo b",
+             "every step is a no-op (echo), so the command cannot fail"),
+            ("exit 0", "every step is a no-op (exit), so the command cannot fail"),
+        ):
+            with self.subTest(command=command):
+                self.assertEqual(_vacuous_reason(command), reason)
+
+    def test_exit_that_ends_the_shell_early(self):
+        self.assertIsNone(_vacuous_reason("pytest || exit 1; echo done"))
+        self.assertIn("hides the failure", _vacuous_reason("exit 0; pytest"))
+        self.assertIn("hides the failure", _vacuous_reason("(pytest || exit 1) || true"))
+
+    def test_apostrophe_inside_double_quotes(self):
+        self.assertIn("hides the failure", _vacuous_reason('pytest -k "don\'t" || true ; echo "it\'s"'))
+
+    def test_unsupported_syntax_is_not_judged(self):
+        deep = "true"
+        for _ in range(8):
+            deep = "bash -c %s" % shlex.quote(deep)
+        for command in ("if pytest; then true; fi", "! pytest", "cat <<EOF\ntrue\nEOF",
+                        "pytest ||", "(pytest; true", "true # don't", deep,
+                        "(" + " (" * 500 + "true" + ") " * 500 + ")"):
+            with self.subTest(command=command[:60]):
                 self.assertIsNone(_vacuous_reason(command))
 
     def test_unparseable_is_left_to_the_existing_finding(self):
@@ -107,6 +167,19 @@ class VacuousLintTest(unittest.TestCase):
                 result = lint_plan(plan, target_paths=target_paths)
                 self.assertEqual(result["findings"], findings)
                 self.assertEqual(result["finding_digest"], digest)
+
+
+class RepositoryPlansTest(unittest.TestCase):
+    def test_no_repository_plan_command_is_vacuous(self):
+        paths = sorted((REPO_ROOT / "docs" / "sdd" / "plans").glob("*.json"))
+        self.assertTrue(paths)
+        for path in paths:
+            for unit in json.loads(path.read_text())["units"]:
+                for command in unit["acceptance"]["commands"]:
+                    with self.subTest(plan=path.name, unit=unit["id"], command=command):
+                        self.assertIsNone(
+                            _vacuous_reason(command),
+                            "%s unit %s: %r" % (path.name, unit["id"], command))
 
 
 class PytestStyleBridgeTest(unittest.TestCase):

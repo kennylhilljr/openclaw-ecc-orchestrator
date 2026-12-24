@@ -313,16 +313,419 @@ def _segment_paths(tokens):
 
 _NOOP_PROGRAMS = frozenset({"true", ":", "echo", "printf", "exit", "sleep"})
 _MASKING_TAILS = frozenset({"true", ":"})
+_SHELL_PROGRAMS = frozenset({"sh", "bash", "zsh", "dash", "ksh"})
+_UNSUPPORTED_WORDS = frozenset({
+    "!", "[[", "case", "coproc", "do", "done", "elif", "else", "esac", "fi", "for",
+    "function", "if", "select", "then", "until", "while",
+})
+_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
+_MAX_SHELL_DEPTH = 5
+_MAX_GROUP_DEPTH = 50
+
+# Longest first, so the reader can take the first prefix that matches.
+_LIST_OPERATORS = ("&&", "||", ";;", "|&", ";", "|", "&", "(", ")", "\n")
+_REDIRECTIONS = ("&>>", "<<<", "<<", "&>", ">>", ">&", "<&", ">|", "<>", ">", "<")
+
+# How a list can end: by finishing with success or failure, or by ``exit``
+# ending the shell with success or failure.
+_OK = frozenset({"ok"})
+
+
+class _Unsupported(Exception):
+    """Shell text that the status reader does not judge."""
+
+
+def _closing(text, index, close, depth=0):
+    """Return the position after the ``close`` that ends a nested expansion."""
+    if depth > _MAX_GROUP_DEPTH:
+        raise _Unsupported
+    opened = 0
+    while index < len(text):
+        char = text[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == close and not opened:
+            return index + 1
+        # Inside double quotes an apostrophe is an ordinary character.
+        quotes = "`" if close == '"' else "'\"`"
+        if close == '"' and text.startswith("$(", index):
+            index = _closing(text, index + 2, ")", depth + 1)
+            continue
+        if close != "`" and char in quotes:
+            index = _closing_quote(text, index, depth + 1)
+            continue
+        if close == ")":
+            opened += {"(": 1, ")": -1}.get(char, 0)
+        index += 1
+    raise _Unsupported
+
+
+def _closing_quote(text, index, depth):
+    quote = text[index]
+    if quote == "'":
+        end = text.find("'", index + 1)
+        if end < 0:
+            raise _Unsupported
+        return end + 1
+    return _closing(text, index + 1, quote, depth)
+
+
+def _read_shell(text):
+    """Split shell text into ``(kind, value, quoted, substitutes)`` tokens.
+
+    ``kind`` is ``word``, ``op`` or ``redirect``. Unlike ``shlex``, this keeps
+    quoted operators apart from real ones, and drops comments and redirections
+    with their targets.
+    """
+    tokens = []
+    word, quoted, substitutes, active = [], False, False, False
+    redirect_target = False
+
+    def finish():
+        nonlocal word, quoted, substitutes, active, redirect_target
+        if active:
+            if redirect_target:
+                redirect_target = False
+            else:
+                tokens.append(("word", "".join(word), quoted, substitutes))
+        word, quoted, substitutes, active = [], False, False, False
+
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if text.startswith("\\\n", index):
+            index += 2
+            continue
+        if char in " \t\r":
+            finish()
+            index += 1
+            continue
+        if char == "#" and not active:
+            end = text.find("\n", index)
+            index = len(text) if end < 0 else end
+            continue
+        if text.startswith(("$(", "${", "<(", ">("), index) or char == "`":
+            if char == "`":
+                end = _closing(text, index + 1, "`")
+            else:
+                end = _closing(text, index + 2, "}" if text[index + 1] == "{" else ")")
+            word.append(text[index:end])
+            substitutes = substitutes or not text.startswith("${", index)
+            active = True
+            index = end
+            continue
+        redirection = next((op for op in _REDIRECTIONS if text.startswith(op, index)), None)
+        if redirection:
+            if redirection == "<<":
+                raise _Unsupported
+            # A number written against the operator is its file descriptor.
+            if active and not quoted and "".join(word).isdigit():
+                word, active = [], False
+            finish()
+            if redirect_target:
+                raise _Unsupported
+            tokens.append(("redirect", redirection, False, False))
+            redirect_target = True
+            index += len(redirection)
+            continue
+        operator = next((op for op in _LIST_OPERATORS if text.startswith(op, index)), None)
+        if operator:
+            finish()
+            # ``((`` is arithmetic, and ``;;`` belongs to ``case``.
+            if redirect_target or operator == ";;" or text.startswith("((", index):
+                raise _Unsupported
+            tokens.append(("op", operator, False, False))
+            index += len(operator)
+            continue
+        active = True
+        if char == "\\":
+            if index + 1 >= len(text):
+                raise _Unsupported
+            word.append(text[index + 1])
+            quoted = True
+            index += 2
+        elif char == "'":
+            end = _closing_quote(text, index, 0)
+            word.append(text[index + 1:end - 1])
+            quoted = True
+            index = end
+        elif char == '"':
+            end = _closing_quote(text, index, 0)
+            body = text[index + 1:end - 1]
+            substitutes = substitutes or re.search(r"(?<!\\)(\$\(|`)", body) is not None
+            word.append(re.sub(r'\\([\\"$`])|\\\n', lambda m: m.group(1) or "", body))
+            quoted = True
+            index = end
+        else:
+            word.append(char)
+            index += 1
+    finish()
+    if redirect_target:
+        raise _Unsupported
+    return tokens
+
+
+def _contained(status):
+    """The status of a child shell: its ``exit`` ends only the child."""
+    result = set()
+    if status & {"ok", "xok"}:
+        result.add("ok")
+    if status & {"fail", "xfail"}:
+        result.add("fail")
+    return frozenset(result)
+
+
+def _then(left, right, on):
+    """Status of running ``right`` after ``left`` ends in one of ``on``."""
+    if not left & on:
+        return left
+    return (left - on) | right
+
+
+class _StatusReader:
+    """Work out how one shell's command string can end, without running it."""
+
+    def __init__(self, text, *, errexit=False, pipefail=False, depth=0, programs=None):
+        if depth > _MAX_SHELL_DEPTH:
+            raise _Unsupported
+        self.tokens = _read_shell(text)
+        self.position = 0
+        self.errexit = errexit
+        self.pipefail = pipefail
+        self.depth = depth
+        self.groups = 0
+        # Shared with nested shells: every program name read, and whether any
+        # of them does something that can matter.
+        self.programs = [] if programs is None else programs
+        self.real = False
+
+    def read(self):
+        self._newlines()
+        if self.position == len(self.tokens):
+            return _OK
+        status = self._list()
+        if self.position != len(self.tokens):
+            raise _Unsupported
+        return status
+
+    def _peek(self):
+        if self.position < len(self.tokens):
+            return self.tokens[self.position]
+        return (None, None, False, False)
+
+    def _operator(self, *operators):
+        kind, value, _, _ = self._peek()
+        if kind == "op" and value in operators:
+            self.position += 1
+            return value
+        return None
+
+    def _newlines(self):
+        while self._operator("\n"):
+            pass
+
+    def _at_list_end(self):
+        kind, value, quoted, _ = self._peek()
+        return kind is None or (kind, value) == ("op", ")") or (
+            kind == "word" and value == "}" and not quoted)
+
+    def _list(self):
+        status = None
+        errexit = False
+        while True:
+            options = self.errexit, self.pipefail
+            item = self._and_or()
+            separator = self._operator(";", "&", "\n")
+            if separator == "&":
+                # A background list runs in a child shell and always succeeds.
+                item = _OK
+                self.errexit, self.pipefail = options
+            if status is None:
+                status = item
+            else:
+                status = _then(status, item, _OK if errexit else frozenset({"ok", "fail"}))
+            self._newlines()
+            if not separator or self._at_list_end():
+                return status
+            errexit = self.errexit
+
+    def _and_or(self):
+        status = self._pipeline()
+        while True:
+            operator = self._operator("&&", "||")
+            if not operator:
+                return status
+            self._newlines()
+            on = _OK if operator == "&&" else frozenset({"fail"})
+            status = _then(status, self._pipeline(), on)
+
+    def _pipeline(self):
+        options = self.errexit, self.pipefail
+        parts = [self._command()]
+        while self._operator("|", "|&"):
+            # Every part of a pipeline runs in its own child shell.
+            self.errexit, self.pipefail = options
+            self._newlines()
+            parts.append(self._command())
+        if len(parts) == 1:
+            return parts[0]
+        self.errexit, self.pipefail = options
+        parts = [_contained(part) for part in parts]
+        if not self.pipefail:
+            return parts[-1]
+        status = set()
+        if all("ok" in part for part in parts):
+            status.add("ok")
+        if any("fail" in part for part in parts):
+            status.add("fail")
+        return frozenset(status)
+
+    def _command(self):
+        kind, value, quoted, _ = self._peek()
+        if (kind, value) == ("op", "("):
+            return self._group(("op", ")"), child=True)
+        if kind == "word" and value == "{" and not quoted:
+            return self._group(("word", "}"), child=False)
+        words = []
+        redirected = False
+        while True:
+            token = self._peek()
+            if token[0] == "word":
+                if not words and not token[2] and token[1] in _UNSUPPORTED_WORDS | {"}"}:
+                    raise _Unsupported
+                words.append(token)
+            elif token[0] == "redirect":
+                redirected = True
+            else:
+                break
+            self.position += 1
+        if not words and not redirected:
+            raise _Unsupported
+        return self._simple(words)
+
+    def _group(self, closer, *, child):
+        self.position += 1
+        self.groups += 1
+        if self.groups > _MAX_GROUP_DEPTH:
+            raise _Unsupported
+        options = self.errexit, self.pipefail
+        self._newlines()
+        status = self._list()
+        if self._peek()[:2] != closer:
+            raise _Unsupported
+        self.position += 1
+        self.groups -= 1
+        while self._peek()[0] in {"redirect", "word"}:
+            # Only redirections and their (already dropped) targets may follow.
+            if self._peek()[0] == "word":
+                raise _Unsupported
+            self.position += 1
+        if child:
+            self.errexit, self.pipefail = options
+            return _contained(status)
+        return status
+
+    def _simple(self, words):
+        index = 0
+        while index < len(words) and _ASSIGNMENT.match(words[index][1]):
+            index += 1
+        if index == len(words):
+            # An assignment takes the status of its substitution, if any.
+            if any(word[3] for word in words):
+                self.real = True
+                return frozenset({"ok", "fail"})
+            return _OK
+        name = words[index][1]
+        arguments = words[index + 1:]
+        if name == "exit":
+            self.programs.append(name)
+            self.real = self.real or any(word[3] for word in arguments)
+            code = arguments[0][1] if arguments else None
+            if code == "0":
+                return frozenset({"xok"})
+            if code is not None and code.isdigit():
+                return frozenset({"xfail"})
+            return frozenset({"xok", "xfail"} if self.real else {"xok"})
+        if name == "set":
+            self._set([word[1] for word in arguments])
+            return _OK
+        if name in _NOOP_PROGRAMS:
+            self.programs.append(name)
+            return _OK
+        nested = self._nested_shell([word[1] for word in words[index:]])
+        if nested is not None:
+            return nested
+        self.programs.append(name)
+        self.real = True
+        return frozenset({"ok", "fail"})
+
+    def _set(self, arguments):
+        index = 0
+        while index < len(arguments):
+            flags = arguments[index]
+            index += 1
+            if flags == "--" or flags[:1] not in {"-", "+"}:
+                return
+            enabled = flags[0] == "-"
+            if "e" in flags:
+                self.errexit = enabled
+            if "o" in flags and index < len(arguments):
+                if arguments[index] == "errexit":
+                    self.errexit = enabled
+                elif arguments[index] == "pipefail":
+                    self.pipefail = enabled
+                index += 1
+
+    def _nested_shell(self, words):
+        """Status of ``sh -c STRING`` and the like, or None for other commands."""
+        index = 0
+        if words[0].rsplit("/", 1)[-1] == "env":
+            index = 1
+            while index < len(words):
+                if words[index] in {"-u", "--unset", "-C", "--chdir"}:
+                    index += 2
+                elif words[index].startswith("-") or _ASSIGNMENT.match(words[index]):
+                    index += 1
+                else:
+                    break
+        if index >= len(words) or words[index].rsplit("/", 1)[-1] not in _SHELL_PROGRAMS:
+            return None
+        index += 1
+        command_string = errexit = pipefail = False
+        while index < len(words) and words[index][:1] in {"-", "+"}:
+            flags = words[index]
+            index += 1
+            if flags == "--":
+                break
+            if flags.startswith("--"):
+                continue
+            command_string = command_string or "c" in flags
+            errexit = errexit or "e" in flags
+            if "o" in flags and index < len(words):
+                errexit = errexit or words[index] == "errexit"
+                pipefail = pipefail or words[index] == "pipefail"
+                index += 1
+        if not command_string or index >= len(words):
+            return None
+        child = _StatusReader(
+            words[index], errexit=errexit, pipefail=pipefail,
+            depth=self.depth + 1, programs=self.programs)
+        status = child.read()
+        self.real = self.real or child.real
+        return _contained(status)
 
 
 def _vacuous_reason(command):
-    """Why an acceptance command cannot fail, or None when it can.
+    """Why an acceptance command proves nothing, or None when it can.
 
     Deterministic and string-only: the command is never run. A command is
-    vacuous when every segment starts with a program that does nothing useful
-    (``true``, ``echo``, ``exit 0``...), or when a trailing ``|| true`` /
-    ``; true`` swallows a real command's failure. Unparseable commands are
-    left to ``acceptance.command_unparseable``.
+    vacuous when its final exit status cannot be a failure (for example
+    ``pytest || true``, ``pytest ; echo done``, ``pytest &`` or
+    ``bash -c 'pytest | true'``), or when every step is a no-op, including one
+    that always fails (``exit 1``). Unparseable commands are left to
+    ``acceptance.command_unparseable``, and syntax the reader does not support
+    (``if``, ``!``, here documents, deep nesting) is not judged.
     """
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
@@ -333,6 +736,23 @@ def _vacuous_reason(command):
         return None
     if not tokens:
         return "the command is empty"
+    try:
+        reader = _StatusReader(command)
+        status = reader.read()
+    except _Unsupported:
+        return None
+    if not reader.tokens:
+        return "the command is empty"
+    noop = not reader.real and bool(reader.programs) and all(
+        program in _NOOP_PROGRAMS for program in reader.programs)
+    steps = ", ".join(sorted(set(reader.programs)))
+    if status & {"fail", "xfail"}:
+        if noop and not status & {"ok", "xok"}:
+            return "every step is a no-op (%s), so the command always fails and runs no check" % steps
+        return None
+
+    # The command cannot fail. Keep the established wording (and so the finding
+    # digests) for a masking last step.
     segments, current, operators = [], [], []
     for token in tokens:
         if token in {"&&", "||", "|", ";", "(", ")"}:
@@ -344,17 +764,14 @@ def _vacuous_reason(command):
     segments.append(current)
     last_operator = operators[-1] if operators else None
     tail = segments[-1]
-    if last_operator in {"||", ";"} and len(segments) > 1 and len(tail) == 1 \
-            and tail[0] in _MASKING_TAILS:
+    if last_operator in {"||", ";"} and len(tail) == 1 and tail[0] in _MASKING_TAILS:
         return "a trailing '%s %s' hides the failure of the command before it" % (
             last_operator, tail[0])
-    if last_operator in {"||", ";"} and len(segments) > 1 and tail[:2] == ["exit", "0"]:
+    if last_operator in {"||", ";"} and tail[:2] == ["exit", "0"]:
         return "a trailing '%s exit 0' hides the failure of the command before it" % last_operator
-    programs = [segment[0] for segment in segments if segment]
-    if programs and all(program in _NOOP_PROGRAMS for program in programs):
-        return "every step is a no-op (%s), so the command cannot fail" % ", ".join(
-            sorted(set(programs)))
-    return None
+    if noop:
+        return "every step is a no-op (%s), so the command cannot fail" % steps
+    return "the final exit status is always success, which hides the failure of any check"
 
 
 def _command_paths(command):
