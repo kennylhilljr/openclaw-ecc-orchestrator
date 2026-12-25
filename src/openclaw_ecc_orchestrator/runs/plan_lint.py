@@ -320,16 +320,13 @@ _UNSUPPORTED_WORDS = frozenset({
 })
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 _MAX_SHELL_DEPTH = 5
-_MAX_GROUP_DEPTH = 50
+# One budget for groups and nested shells together, so that no command can
+# reach Python's recursion limit.
+_MAX_NESTING = 25
 
 # Longest first, so the reader can take the first prefix that matches.
 _LIST_OPERATORS = ("&&", "||", ";;", "|&", ";", "|", "&", "(", ")", "\n")
 _REDIRECTIONS = ("&>>", "<<<", "<<", "&>", ">>", ">&", "<&", ">|", "<>", ">", "<")
-
-# How a list can end: by finishing with success or failure, or by ``exit``
-# ending the shell with success or failure.
-_OK = frozenset({"ok"})
-
 
 class _Unsupported(Exception):
     """Shell text that the status reader does not judge."""
@@ -337,7 +334,7 @@ class _Unsupported(Exception):
 
 def _closing(text, index, close, depth=0):
     """Return the position after the ``close`` that ends a nested expansion."""
-    if depth > _MAX_GROUP_DEPTH:
+    if depth > _MAX_NESTING:
         raise _Unsupported
     opened = 0
     while index < len(text):
@@ -466,48 +463,137 @@ def _read_shell(text):
     return tokens
 
 
-def _contained(status):
-    """The status of a child shell: its ``exit`` ends only the child."""
+def _child_status(kind):
+    """The status a parent sees: ``exit`` ends only the child shell."""
+    return "ok" if kind in {"ok", "xok"} else "fail"
+
+
+def _set_options(arguments, errexit, pipefail):
+    """The errexit and pipefail options after ``set`` with ``arguments``."""
+    index = 0
+    while index < len(arguments):
+        flags = arguments[index]
+        index += 1
+        if flags == "--" or flags[:1] not in {"-", "+"}:
+            break
+        enabled = flags[0] == "-"
+        if "e" in flags:
+            errexit = enabled
+        if "o" in flags and index < len(arguments):
+            if arguments[index] == "errexit":
+                errexit = enabled
+            elif arguments[index] == "pipefail":
+                pipefail = enabled
+            index += 1
+    return errexit, pipefail
+
+
+def _outcomes(node, state, memo):
+    """Every way ``node`` can end when it starts in ``state``.
+
+    A state is ``(status, errexit, pipefail)``, where the status is the one of
+    the step before (``$?``). An outcome has the same shape. Its status is
+    ``ok`` or ``fail``, or ``xok`` or ``xfail`` when ``exit`` ended the shell.
+    Following each state separately keeps ``$?`` and the shell options right on
+    every branch, and a branch that is never reached changes neither.
+    """
+    key = (id(node), state)
+    if key in memo:
+        return memo[key]
+    kind = node[0]
+    status, errexit, pipefail = state
     result = set()
-    if status & {"ok", "xok"}:
-        result.add("ok")
-    if status & {"fail", "xfail"}:
-        result.add("fail")
-    return frozenset(result)
+    if kind == "step":
+        result.add(("ok", errexit, pipefail))
+        if node[1]:
+            result.add(("fail", errexit, pipefail))
+    elif kind == "set":
+        result.add(("ok", *_set_options(node[1], errexit, pipefail)))
+    elif kind == "exit":
+        _, code, real = node
+        if code in {None, "$?", "${?}"}:
+            ends = {"x" + status}
+        elif code == "0":
+            ends = {"xok"}
+        elif code.isdigit():
+            ends = {"xfail"}
+        else:
+            # Another variable may hold the status of an earlier real command.
+            ends = {"xok", "xfail"} if real else {"xok"}
+        result.update((end, errexit, pipefail) for end in ends)
+    elif kind == "child":
+        for outcome in _outcomes(node[1], state, memo):
+            result.add((_child_status(outcome[0]), errexit, pipefail))
+    elif kind == "shell":
+        for outcome in _outcomes(node[1], ("ok", node[2], node[3]), memo):
+            result.add((_child_status(outcome[0]), errexit, pipefail))
+    elif kind == "pipeline":
+        parts = []
+        for part in node[1]:
+            # Every part of a pipeline runs in its own child shell.
+            parts.append({_child_status(end[0]) for end in _outcomes(part, state, memo)})
+        ends = parts[-1]
+        if pipefail:
+            ends = set()
+            if all("ok" in part for part in parts):
+                ends.add("ok")
+            if any("fail" in part for part in parts):
+                ends.add("fail")
+        result.update((end, errexit, pipefail) for end in ends)
+    elif kind == "and_or":
+        result.update(_outcomes(node[1], state, memo))
+        for operator, right in node[2]:
+            on = "ok" if operator == "&&" else "fail"
+            reached = {end for end in result if end[0] == on}
+            result -= reached
+            for start in reached:
+                result |= _outcomes(right, start, memo)
+    else:
+        current = {state}
+        for position, (item, background) in enumerate(node[1]):
+            if position:
+                # ``exit`` ends the list. A failure under errexit can end it
+                # too, but the shell ignores errexit on the left of ``&&`` and
+                # ``||``, so the next step may also run.
+                exited = {end for end in current if end[0].startswith("x")}
+                result |= exited | {end for end in current if end[0] == "fail" and end[1]}
+                current -= exited
+            after = set()
+            for start in current:
+                if background:
+                    # It runs in a child shell, and starting it succeeds.
+                    after.add(("ok", start[1], start[2]))
+                else:
+                    after |= _outcomes(item, start, memo)
+            current = after
+        result |= current
+    memo[key] = frozenset(result)
+    return memo[key]
 
 
-def _then(left, right, on):
-    """Status of running ``right`` after ``left`` ends in one of ``on``."""
-    if not left & on:
-        return left
-    return (left - on) | right
+class _ShellParser:
+    """Parse one shell's command string into the nodes ``_outcomes`` reads."""
 
-
-class _StatusReader:
-    """Work out how one shell's command string can end, without running it."""
-
-    def __init__(self, text, *, errexit=False, pipefail=False, depth=0, programs=None):
-        if depth > _MAX_SHELL_DEPTH:
+    def __init__(self, text, *, shells=0, nesting=0, programs=None):
+        if shells > _MAX_SHELL_DEPTH:
             raise _Unsupported
         self.tokens = _read_shell(text)
         self.position = 0
-        self.errexit = errexit
-        self.pipefail = pipefail
-        self.depth = depth
-        self.groups = 0
-        # Shared with nested shells: every program name read, and whether any
-        # of them does something that can matter.
+        self.shells = shells
+        self.nesting = nesting
+        # Shared with nested shells: every program name read.
         self.programs = [] if programs is None else programs
+        # Whether any of them does something that can matter.
         self.real = False
 
-    def read(self):
+    def parse(self):
         self._newlines()
         if self.position == len(self.tokens):
-            return _OK
-        status = self._list()
+            return ("step", False)
+        node = self._list()
         if self.position != len(self.tokens):
             raise _Unsupported
-        return status
+        return node
 
     def _peek(self):
         if self.position < len(self.tokens):
@@ -531,62 +617,38 @@ class _StatusReader:
             kind == "word" and value == "}" and not quoted)
 
     def _list(self):
-        status = None
-        errexit = False
+        items = []
         while True:
-            options = self.errexit, self.pipefail
             item = self._and_or()
             separator = self._operator(";", "&", "\n")
-            if separator == "&":
-                # A background list runs in a child shell and always succeeds.
-                item = _OK
-                self.errexit, self.pipefail = options
-            if status is None:
-                status = item
-            else:
-                status = _then(status, item, _OK if errexit else frozenset({"ok", "fail"}))
+            items.append((item, separator == "&"))
             self._newlines()
             if not separator or self._at_list_end():
-                return status
-            errexit = self.errexit
+                return ("list", items)
 
     def _and_or(self):
-        status = self._pipeline()
+        first = self._pipeline()
+        rest = []
         while True:
             operator = self._operator("&&", "||")
             if not operator:
-                return status
+                return ("and_or", first, rest) if rest else first
             self._newlines()
-            on = _OK if operator == "&&" else frozenset({"fail"})
-            status = _then(status, self._pipeline(), on)
+            rest.append((operator, self._pipeline()))
 
     def _pipeline(self):
-        options = self.errexit, self.pipefail
         parts = [self._command()]
         while self._operator("|", "|&"):
-            # Every part of a pipeline runs in its own child shell.
-            self.errexit, self.pipefail = options
             self._newlines()
             parts.append(self._command())
-        if len(parts) == 1:
-            return parts[0]
-        self.errexit, self.pipefail = options
-        parts = [_contained(part) for part in parts]
-        if not self.pipefail:
-            return parts[-1]
-        status = set()
-        if all("ok" in part for part in parts):
-            status.add("ok")
-        if any("fail" in part for part in parts):
-            status.add("fail")
-        return frozenset(status)
+        return ("pipeline", parts) if len(parts) > 1 else parts[0]
 
     def _command(self):
         kind, value, quoted, _ = self._peek()
         if (kind, value) == ("op", "("):
-            return self._group(("op", ")"), child=True)
+            return ("child", self._group(("op", ")")))
         if kind == "word" and value == "{" and not quoted:
-            return self._group(("word", "}"), child=False)
+            return self._group(("word", "}"))
         words = []
         redirected = False
         while True:
@@ -604,27 +666,23 @@ class _StatusReader:
             raise _Unsupported
         return self._simple(words)
 
-    def _group(self, closer, *, child):
+    def _group(self, closer):
         self.position += 1
-        self.groups += 1
-        if self.groups > _MAX_GROUP_DEPTH:
+        self.nesting += 1
+        if self.nesting > _MAX_NESTING:
             raise _Unsupported
-        options = self.errexit, self.pipefail
         self._newlines()
-        status = self._list()
+        node = self._list()
         if self._peek()[:2] != closer:
             raise _Unsupported
         self.position += 1
-        self.groups -= 1
-        while self._peek()[0] in {"redirect", "word"}:
-            # Only redirections and their (already dropped) targets may follow.
-            if self._peek()[0] == "word":
-                raise _Unsupported
+        self.nesting -= 1
+        # Only redirections (their targets are already dropped) may follow.
+        while self._peek()[0] == "redirect":
             self.position += 1
-        if child:
-            self.errexit, self.pipefail = options
-            return _contained(status)
-        return status
+        if self._peek()[0] == "word":
+            raise _Unsupported
+        return node
 
     def _simple(self, words):
         index = 0
@@ -632,53 +690,29 @@ class _StatusReader:
             index += 1
         if index == len(words):
             # An assignment takes the status of its substitution, if any.
-            if any(word[3] for word in words):
-                self.real = True
-                return frozenset({"ok", "fail"})
-            return _OK
+            substitutes = any(word[3] for word in words)
+            self.real = self.real or substitutes
+            return ("step", substitutes)
         name = words[index][1]
         arguments = words[index + 1:]
         if name == "exit":
             self.programs.append(name)
             self.real = self.real or any(word[3] for word in arguments)
-            code = arguments[0][1] if arguments else None
-            if code == "0":
-                return frozenset({"xok"})
-            if code is not None and code.isdigit():
-                return frozenset({"xfail"})
-            return frozenset({"xok", "xfail"} if self.real else {"xok"})
+            return ("exit", arguments[0][1] if arguments else None, self.real)
         if name == "set":
-            self._set([word[1] for word in arguments])
-            return _OK
+            return ("set", [word[1] for word in arguments])
         if name in _NOOP_PROGRAMS:
             self.programs.append(name)
-            return _OK
+            return ("step", False)
         nested = self._nested_shell([word[1] for word in words[index:]])
         if nested is not None:
             return nested
         self.programs.append(name)
         self.real = True
-        return frozenset({"ok", "fail"})
-
-    def _set(self, arguments):
-        index = 0
-        while index < len(arguments):
-            flags = arguments[index]
-            index += 1
-            if flags == "--" or flags[:1] not in {"-", "+"}:
-                return
-            enabled = flags[0] == "-"
-            if "e" in flags:
-                self.errexit = enabled
-            if "o" in flags and index < len(arguments):
-                if arguments[index] == "errexit":
-                    self.errexit = enabled
-                elif arguments[index] == "pipefail":
-                    self.pipefail = enabled
-                index += 1
+        return ("step", True)
 
     def _nested_shell(self, words):
-        """Status of ``sh -c STRING`` and the like, or None for other commands."""
+        """The node for ``sh -c STRING`` and the like, or None for others."""
         index = 0
         if words[0].rsplit("/", 1)[-1] == "env":
             index = 1
@@ -708,12 +742,11 @@ class _StatusReader:
                 index += 1
         if not command_string or index >= len(words):
             return None
-        child = _StatusReader(
-            words[index], errexit=errexit, pipefail=pipefail,
-            depth=self.depth + 1, programs=self.programs)
-        status = child.read()
+        child = _ShellParser(words[index], shells=self.shells + 1,
+                             nesting=self.nesting + 1, programs=self.programs)
+        node = child.parse()
         self.real = self.real or child.real
-        return _contained(status)
+        return ("shell", node, errexit, pipefail)
 
 
 def _vacuous_reason(command):
@@ -737,22 +770,24 @@ def _vacuous_reason(command):
     if not tokens:
         return "the command is empty"
     try:
-        reader = _StatusReader(command)
-        status = reader.read()
+        parser = _ShellParser(command)
+        node = parser.parse()
     except _Unsupported:
         return None
-    if not reader.tokens:
+    if not parser.tokens:
         return "the command is empty"
-    noop = not reader.real and bool(reader.programs) and all(
-        program in _NOOP_PROGRAMS for program in reader.programs)
-    steps = ", ".join(sorted(set(reader.programs)))
-    if status & {"fail", "xfail"}:
-        if noop and not status & {"ok", "xok"}:
-            return "every step is a no-op (%s), so the command always fails and runs no check" % steps
+    ends = {_child_status(end[0]) for end in _outcomes(node, ("ok", False, False), {})}
+    noop = not parser.real and bool(parser.programs) and all(
+        program in _NOOP_PROGRAMS for program in parser.programs)
+    steps = sorted(set(parser.programs))
+    if "fail" in ends:
+        if noop and "ok" not in ends:
+            return "every step is a no-op (%s), so the command always fails and runs no check" % (
+                ", ".join(steps))
         return None
 
     # The command cannot fail. Keep the established wording (and so the finding
-    # digests) for a masking last step.
+    # digests), including which steps the older split on operators named.
     segments, current, operators = [], [], []
     for token in tokens:
         if token in {"&&", "||", "|", ";", "(", ")"}:
@@ -770,7 +805,10 @@ def _vacuous_reason(command):
     if last_operator in {"||", ";"} and tail[:2] == ["exit", "0"]:
         return "a trailing '%s exit 0' hides the failure of the command before it" % last_operator
     if noop:
-        return "every step is a no-op (%s), so the command cannot fail" % steps
+        named = sorted({segment[0] for segment in segments if segment})
+        if named and all(program in _NOOP_PROGRAMS for program in named):
+            steps = named
+        return "every step is a no-op (%s), so the command cannot fail" % ", ".join(steps)
     return "the final exit status is always success, which hides the failure of any check"
 
 

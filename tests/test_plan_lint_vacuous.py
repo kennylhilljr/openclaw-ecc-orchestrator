@@ -100,6 +100,52 @@ class VacuousReasonTest(unittest.TestCase):
         self.assertIn("hides the failure", _vacuous_reason("exit 0; pytest"))
         self.assertIn("hides the failure", _vacuous_reason("(pytest || exit 1) || true"))
 
+    def test_exit_uses_the_status_just_before_it(self):
+        for command in ("pytest; echo done; exit $?", "pytest || true; exit",
+                        "pytest | true; exit $?", "pytest && exit $?; exit 0",
+                        "pytest & exit $?"):
+            with self.subTest(command=command):
+                self.assertIn("hides the failure", _vacuous_reason(command))
+        for command in ("pytest; exit $?", "pytest; exit", "pytest || exit",
+                        "pytest || exit $?; echo done", "pytest; (exit $?)",
+                        "pytest; rc=$?; echo done; exit $rc"):
+            with self.subTest(command=command):
+                self.assertIsNone(_vacuous_reason(command))
+
+    def test_options_set_on_a_skipped_branch_do_not_apply(self):
+        for command in ("bash -c 'true || set -e; pytest; echo done'",
+                        "bash -c 'true || set -o pipefail; pytest | true'",
+                        "set -e; true && set +e; pytest; echo done",
+                        "exit 0; set -e; pytest; echo done"):
+            with self.subTest(command=command):
+                self.assertIn("hides the failure", _vacuous_reason(command))
+        for command in ("bash -ec 'true || set +e; pytest; echo done'",
+                        "bash -o pipefail -c 'true || set +o pipefail; pytest | true'",
+                        # The option may be on, so the last step may not run.
+                        "test -f x && set -e; pytest; echo done",
+                        "test -f x || set -o pipefail; pytest | true"):
+            with self.subTest(command=command):
+                self.assertIsNone(_vacuous_reason(command))
+
+    def test_errexit_may_be_ignored_on_the_left_of_or(self):
+        # The shell ignores errexit there, so the bare exit runs and can fail.
+        self.assertIsNone(_vacuous_reason("set -e; { pytest; exit; } || exit 0"))
+        self.assertIn("hides the failure", _vacuous_reason("set -e; { pytest; echo x; } || true"))
+
+    def test_combined_shell_and_group_nesting_is_not_judged(self):
+        command = "true"
+        for _ in range(5):
+            command = "( " * 49 + "bash -c " + shlex.quote(command) + " )" * 49
+        self.assertIsNone(_vacuous_reason(command))
+        self.assertIn("hides the failure", _vacuous_reason("( " * 20 + "pytest; true" + " )" * 20))
+
+    def test_no_op_message_keeps_the_established_step_names(self):
+        for command in ("echo start\nprintf done", "echo start & printf done"):
+            with self.subTest(command=command):
+                self.assertEqual(_vacuous_reason(command),
+                                 "every step is a no-op (echo), so the command cannot fail")
+        self.assertIn("hides the failure", _vacuous_reason("echo start\npytest\necho done"))
+
     def test_apostrophe_inside_double_quotes(self):
         self.assertIn("hides the failure", _vacuous_reason('pytest -k "don\'t" || true ; echo "it\'s"'))
 
