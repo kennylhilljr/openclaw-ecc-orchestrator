@@ -50,8 +50,9 @@ The tests are `unittest.TestCase` classes. They create temporary
 directories, set `HOME` to a temporary path where they run the CLI, and use
 fake runner scripts in place of the real coding CLIs.
 Process liveness checks call `ps` (`runs/liveness.py`); in a sandbox that
-blocks `ps`, a few process tests in `tests/test_runs_manager.py` and
-`tests/test_runners_cli_flags.py` fail for that reason.
+blocks `ps`, a few process tests in `tests/test_runs_manager.py`,
+`tests/test_runners_cli_flags.py` and `tests/test_process_supervisor.py`
+skip themselves (`tests/_ps.py`); run them where `ps` is allowed.
 
 pytest also runs the suite with the settings in `pyproject.toml` once the
 optional `test` extra is installed (`python -m pip install -e ".[test]"`).

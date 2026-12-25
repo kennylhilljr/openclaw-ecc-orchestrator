@@ -15,6 +15,11 @@ except ImportError:  # discovered as a top level module
 TESTS = Path(__file__).resolve().parent
 REASON = "ps is not permitted in this sandbox"
 GUARDED = {
+    "test_process_supervisor": {("SupervisorTests", "test_cancel_kills_a_descendant_in_its_own_process_group"),
+                                ("SupervisorTests", "test_timeout_kills_a_descendant_in_its_own_process_group"),
+                                ("SupervisorTests", "test_stray_that_ignores_sigterm_is_killed_when_the_cli_exits"),
+                                ("SupervisorTests", "test_stray_is_killed_on_escalation"),
+                                ("SupervisorTests", "test_a_stray_forked_after_the_first_signal_is_followed")},
     "test_process_health": {("SignalSourceTests", "test_real_group_snapshot_sees_self_group"),
                             ("RealProcessTests", "test_sleeping_silent_child_becomes_hung"),
                             ("RealProcessTests", "test_wait_returns_only_after_a_slow_hung_callback"),
