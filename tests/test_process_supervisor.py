@@ -11,10 +11,6 @@ from unittest import mock
 from openclaw_ecc_orchestrator.process import supervisor as supervisor_module
 from openclaw_ecc_orchestrator.process.supervisor import (RUNNER_TMPDIR_TOKEN, Supervisor, fill_runner_tmpdir,
                                                           pid_gone, remove_runner_tmpdir)
-try:
-    from ._ps import ps_permitted
-except ImportError:  # discovered as a top level module
-    from _ps import ps_permitted
 
 PY = sys.executable
 
@@ -249,7 +245,6 @@ class SupervisorTests(unittest.TestCase):
             time.sleep(0.05)
         self.assertTrue(pid_gone(pid), "stray process outlived the attempt")
 
-    @unittest.skipUnless(ps_permitted(), "ps is not permitted in this sandbox")
     def test_cancel_kills_a_descendant_in_its_own_process_group(self):
         # Issue #82: the CLI exits on SIGTERM without reaping its tool command.
         handle, stray = self._start_with_stray("import time; time.sleep(60)", "lambda *a: sys.exit(0)")
@@ -260,7 +255,6 @@ class SupervisorTests(unittest.TestCase):
         self.assertFalse(res["strays_unchecked"])
         self._assert_gone(stray)
 
-    @unittest.skipUnless(ps_permitted(), "ps is not permitted in this sandbox")
     def test_timeout_kills_a_descendant_in_its_own_process_group(self):
         handle, stray = self._start_with_stray("import time; time.sleep(60)", "lambda *a: sys.exit(0)",
                                                timeout=3)
@@ -268,7 +262,6 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue(res["timed_out"])
         self._assert_gone(stray)
 
-    @unittest.skipUnless(ps_permitted(), "ps is not permitted in this sandbox")
     def test_stray_that_ignores_sigterm_is_killed_when_the_cli_exits(self):
         handle, stray = self._start_with_stray(
             "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)",
@@ -278,7 +271,6 @@ class SupervisorTests(unittest.TestCase):
         self.assertFalse(res["escalated_to_kill"])
         self._assert_gone(stray)
 
-    @unittest.skipUnless(ps_permitted(), "ps is not permitted in this sandbox")
     def test_stray_is_killed_on_escalation(self):
         handle, stray = self._start_with_stray(
             "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)",
@@ -288,7 +280,6 @@ class SupervisorTests(unittest.TestCase):
         self.assertTrue(res["escalated_to_kill"])
         self._assert_gone(stray)
 
-    @unittest.skipUnless(ps_permitted(), "ps is not permitted in this sandbox")
     def test_a_stray_forked_after_the_first_signal_is_followed(self):
         # The stray starts its own child when it gets SIGTERM; that child is
         # still signalled on escalation (the CLI ignores SIGTERM here).

@@ -328,6 +328,13 @@ _MAX_NESTING = 25
 _LIST_OPERATORS = ("&&", "||", ";;", "|&", ";", "|", "&", "(", ")", "\n")
 _REDIRECTIONS = ("&>>", "<<<", "<<", "&>", ">>", ">&", "<&", ">|", "<>", ">", "<")
 
+# Stands for a ``$?`` that the shell reading the text expands. A single-quoted or
+# escaped one stays as text, for a nested shell to expand. No command can hold
+# a NUL character, so it cannot clash.
+_STATUS = "\0"
+_STATUS_EXPANSION = re.compile(r"\$(?:\?|\{\?\})")
+
+
 class _Unsupported(Exception):
     """Shell text that the status reader does not judge."""
 
@@ -368,13 +375,42 @@ def _closing_quote(text, index, depth):
     return _closing(text, index + 1, quote, depth)
 
 
+def _expand_double_quoted(body):
+    """Return the word text of a double-quoted ``body`` and whether it runs commands."""
+    parts, substitutes, index = [], False, 0
+    while index < len(body):
+        expansion = _STATUS_EXPANSION.match(body, index)
+        if body[index] == "\\" and body[index + 1:index + 2] in {"\\", '"', "$", "`", "\n"}:
+            if body[index + 1] != "\n":
+                parts.append(body[index + 1])
+            index += 2
+        elif body.startswith("$$", index):
+            parts.append("$$")
+            index += 2
+        elif expansion:
+            parts.append(_STATUS)
+            index = expansion.end()
+        elif body[index] == "`" or body.startswith("$(", index):
+            end = (_closing(body, index + 1, "`") if body[index] == "`"
+                   else _closing(body, index + 2, ")"))
+            parts.append(body[index:end])
+            substitutes = True
+            index = end
+        else:
+            parts.append(body[index])
+            index += 1
+    return "".join(parts), substitutes
+
+
 def _read_shell(text):
     """Split shell text into ``(kind, value, quoted, substitutes)`` tokens.
 
     ``kind`` is ``word``, ``op`` or ``redirect``. Unlike ``shlex``, this keeps
     quoted operators apart from real ones, and drops comments and redirections
-    with their targets.
+    with their targets. A ``$?`` that this shell expands reads as ``_STATUS``.
     """
+    if _STATUS in text:
+        raise _Unsupported
     tokens = []
     word, quoted, substitutes, active = [], False, False, False
     redirect_target = False
@@ -401,6 +437,12 @@ def _read_shell(text):
         if char == "#" and not active:
             end = text.find("\n", index)
             index = len(text) if end < 0 else end
+            continue
+        expansion = _STATUS_EXPANSION.match(text, index)
+        if expansion or text.startswith("$$", index):
+            word.append(_STATUS if expansion else "$$")
+            active = True
+            index = expansion.end() if expansion else index + 2
             continue
         if text.startswith(("$(", "${", "<(", ">("), index) or char == "`":
             if char == "`":
@@ -449,9 +491,9 @@ def _read_shell(text):
             index = end
         elif char == '"':
             end = _closing_quote(text, index, 0)
-            body = text[index + 1:end - 1]
-            substitutes = substitutes or re.search(r"(?<!\\)(\$\(|`)", body) is not None
-            word.append(re.sub(r'\\([\\"$`])|\\\n', lambda m: m.group(1) or "", body))
+            value, runs = _expand_double_quoted(text[index + 1:end - 1])
+            substitutes = substitutes or runs
+            word.append(value)
             quoted = True
             index = end
         else:
@@ -488,7 +530,7 @@ def _set_options(arguments, errexit, pipefail):
     return errexit, pipefail
 
 
-def _outcomes(node, state, memo):
+def _outcomes(node, state, memo, tested=False):
     """Every way ``node`` can end when it starts in ``state``.
 
     A state is ``(status, errexit, pipefail)``, where the status is the one of
@@ -496,8 +538,14 @@ def _outcomes(node, state, memo):
     ``ok`` or ``fail``, or ``xok`` or ``xfail`` when ``exit`` ended the shell.
     Following each state separately keeps ``$?`` and the shell options right on
     every branch, and a branch that is never reached changes neither.
+
+    ``tested`` is true inside an operand of ``&&`` or ``||`` other than the
+    last. The shell ignores errexit there, also in groups and subshells.
+    Elsewhere a failing command under errexit ends the shell (``xfail``). A
+    plain ``fail`` under errexit therefore comes from a tested operand, and the
+    list goes on after it.
     """
-    key = (id(node), state)
+    key = (id(node), state, tested)
     if key in memo:
         return memo[key]
     kind = node[0]
@@ -511,7 +559,7 @@ def _outcomes(node, state, memo):
         result.add(("ok", *_set_options(node[1], errexit, pipefail)))
     elif kind == "exit":
         _, code, real = node
-        if code in {None, "$?", "${?}"}:
+        if code in {None, _STATUS}:
             ends = {"x" + status}
         elif code == "0":
             ends = {"xok"}
@@ -522,16 +570,19 @@ def _outcomes(node, state, memo):
             ends = {"xok", "xfail"} if real else {"xok"}
         result.update((end, errexit, pipefail) for end in ends)
     elif kind == "child":
-        for outcome in _outcomes(node[1], state, memo):
+        for outcome in _outcomes(node[1], state, memo, tested):
             result.add((_child_status(outcome[0]), errexit, pipefail))
     elif kind == "shell":
-        for outcome in _outcomes(node[1], ("ok", node[2], node[3]), memo):
+        # A new process: only a ``$?`` already expanded in its text carries over.
+        inner = node[1][status]
+        for outcome in _outcomes(inner, ("ok", node[2], node[3]), memo):
             result.add((_child_status(outcome[0]), errexit, pipefail))
     elif kind == "pipeline":
         parts = []
         for part in node[1]:
             # Every part of a pipeline runs in its own child shell.
-            parts.append({_child_status(end[0]) for end in _outcomes(part, state, memo)})
+            parts.append({_child_status(end[0])
+                          for end in _outcomes(part, state, memo, tested)})
         ends = parts[-1]
         if pipefail:
             ends = set()
@@ -541,32 +592,31 @@ def _outcomes(node, state, memo):
                 ends.add("fail")
         result.update((end, errexit, pipefail) for end in ends)
     elif kind == "and_or":
-        result.update(_outcomes(node[1], state, memo))
-        for operator, right in node[2]:
+        result.update(_outcomes(node[1], state, memo, True))
+        for position, (operator, right) in enumerate(node[2], 1):
+            operand_tested = tested or position < len(node[2])
             on = "ok" if operator == "&&" else "fail"
             reached = {end for end in result if end[0] == on}
             result -= reached
             for start in reached:
-                result |= _outcomes(right, start, memo)
+                result |= _outcomes(right, start, memo, operand_tested)
     else:
         current = {state}
-        for position, (item, background) in enumerate(node[1]):
-            if position:
-                # ``exit`` ends the list. A failure under errexit can end it
-                # too, but the shell ignores errexit on the left of ``&&`` and
-                # ``||``, so the next step may also run.
-                exited = {end for end in current if end[0].startswith("x")}
-                result |= exited | {end for end in current if end[0] == "fail" and end[1]}
-                current -= exited
+        for item, background in node[1]:
+            exited = {end for end in current if end[0].startswith("x")}
+            result |= exited
+            current -= exited
             after = set()
             for start in current:
                 if background:
                     # It runs in a child shell, and starting it succeeds.
                     after.add(("ok", start[1], start[2]))
                 else:
-                    after |= _outcomes(item, start, memo)
+                    after |= _outcomes(item, start, memo, tested)
             current = after
         result |= current
+    if kind in {"step", "child", "shell", "pipeline"} and errexit and not tested:
+        result = {("xfail" if end[0] == "fail" else end[0], *end[1:]) for end in result}
     memo[key] = frozenset(result)
     return memo[key]
 
@@ -574,7 +624,7 @@ def _outcomes(node, state, memo):
 class _ShellParser:
     """Parse one shell's command string into the nodes ``_outcomes`` reads."""
 
-    def __init__(self, text, *, shells=0, nesting=0, programs=None):
+    def __init__(self, text, *, shells=0, nesting=0, programs=None, real=False):
         if shells > _MAX_SHELL_DEPTH:
             raise _Unsupported
         self.tokens = _read_shell(text)
@@ -583,8 +633,8 @@ class _ShellParser:
         self.nesting = nesting
         # Shared with nested shells: every program name read.
         self.programs = [] if programs is None else programs
-        # Whether any of them does something that can matter.
-        self.real = False
+        # Whether any of them, or of the outer shell's before, can matter.
+        self.real = real
 
     def parse(self):
         self._newlines()
@@ -742,11 +792,18 @@ class _ShellParser:
                 index += 1
         if not command_string or index >= len(words):
             return None
-        child = _ShellParser(words[index], shells=self.shells + 1,
-                             nesting=self.nesting + 1, programs=self.programs)
-        node = child.parse()
-        self.real = self.real or child.real
-        return ("shell", node, errexit, pipefail)
+        # The outer shell puts its ``$?`` into the text before the inner shell
+        # starts, so read the text once for each status it can have.
+        nodes, real = {}, self.real
+        for status, digit in (("ok", "0"), ("fail", "1")):
+            if nodes and _STATUS not in words[index]:
+                nodes[status] = nodes["ok"]
+                continue
+            child = _ShellParser(words[index].replace(_STATUS, digit), shells=self.shells + 1,
+                                 nesting=self.nesting + 1, programs=self.programs, real=real)
+            nodes[status] = child.parse()
+            self.real = self.real or child.real
+        return ("shell", nodes, errexit, pipefail)
 
 
 def _vacuous_reason(command):

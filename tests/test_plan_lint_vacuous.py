@@ -132,6 +132,45 @@ class VacuousReasonTest(unittest.TestCase):
         self.assertIsNone(_vacuous_reason("set -e; { pytest; exit; } || exit 0"))
         self.assertIn("hides the failure", _vacuous_reason("set -e; { pytest; echo x; } || true"))
 
+    def test_errexit_is_ignored_in_tested_operands(self):
+        for command in ("bash -ec '{ pytest; echo done; } && true'",
+                        "bash -ec '{ pytest; echo done; } || pytest'",
+                        "bash -ec '(pytest; echo done) && true'",
+                        "bash -ec '{ { pytest; echo a; } && echo b; echo c; } && true'",
+                        "(set -e; pytest; echo done) && true",
+                        # A failed operand before the last does not end the shell.
+                        "bash -ec 'pytest && echo ok; echo done'",
+                        "bash -ec '{ pytest && echo ok; }; echo done'"):
+            with self.subTest(command=command):
+                self.assertIn("hides the failure", _vacuous_reason(command))
+        for command in ("bash -ec '{ pytest; echo done; }; true'",
+                        "bash -ec 'true && { pytest; echo done; }'",
+                        "bash -ec 'false || { pytest; echo done; }'",
+                        "bash -ec '{ pytest; echo done; } && pytest; true'",
+                        "bash -ec '(pytest && echo ok); echo done'",
+                        # A new shell process does not inherit the context.
+                        "bash -ec 'pytest; echo done' && true"):
+            with self.subTest(command=command):
+                self.assertIsNone(_vacuous_reason(command))
+
+    def test_status_expanded_by_the_outer_shell(self):
+        for command in ('pytest; bash -c "echo done; exit $?"',
+                        'pytest; bash -c "echo done; exit ${?}"',
+                        "pytest; bash -c 'echo done; exit '$?",
+                        'pytest; bash -c "bash -c \'echo done; exit $?\'"',
+                        'bash -c "pytest; exit \\$?"',
+                        "bash -c 'pytest; exit $?'",
+                        'pytest; rc=$?; bash -c "echo done; exit $rc"'):
+            with self.subTest(command=command):
+                self.assertIsNone(_vacuous_reason(command))
+        for command in ("pytest; bash -c 'echo done; exit $?'",
+                        'pytest; bash -c "echo done; exit \\$?"',
+                        'pytest; echo done; bash -c "exit $?"',
+                        # Expanded to 0 before the inner shell runs pytest.
+                        'bash -c "pytest; exit $?"'):
+            with self.subTest(command=command):
+                self.assertIn("hides the failure", _vacuous_reason(command))
+
     def test_combined_shell_and_group_nesting_is_not_judged(self):
         command = "true"
         for _ in range(5):
