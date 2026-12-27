@@ -171,6 +171,29 @@ class VacuousReasonTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIn("hides the failure", _vacuous_reason(command))
 
+    def test_shell_options_switched_off_on_the_command_line(self):
+        for command in ("bash +e -c 'pytest; echo done'", "bash -e +e -c 'pytest; echo done'",
+                        "bash +o errexit -c 'pytest; echo done'",
+                        "bash -o pipefail +o pipefail -c 'pytest | true'"):
+            with self.subTest(command=command):
+                self.assertIn("hides the failure", _vacuous_reason(command))
+        for command in ("bash +e -e -c 'pytest; echo done'",
+                        "bash +e -o pipefail -c 'pytest | true'"):
+            with self.subTest(command=command):
+                self.assertIsNone(_vacuous_reason(command))
+
+    def test_exec_and_exiting_traps_are_not_judged(self):
+        # exec replaces the shell, so the steps after it never run. A trap
+        # handler that exits sets the status itself.
+        for command in ("exec pytest; true", "bash -c 'exec pytest; echo done'",
+                        "trap 'exit 1' ERR; pytest; echo done"):
+            with self.subTest(command=command):
+                self.assertIsNone(_vacuous_reason(command))
+        for command in ("exec 2>&1; pytest; true", "trap 'rm -f x' EXIT; pytest; true"):
+            with self.subTest(command=command):
+                self.assertEqual(_vacuous_reason(command),
+                                 "a trailing '; true' hides the failure of the command before it")
+
     def test_combined_shell_and_group_nesting_is_not_judged(self):
         command = "true"
         for _ in range(5):

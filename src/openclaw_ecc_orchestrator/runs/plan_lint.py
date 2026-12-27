@@ -754,6 +754,12 @@ class _ShellParser:
         if name in _NOOP_PROGRAMS:
             self.programs.append(name)
             return ("step", False)
+        if name == "exec" and arguments:
+            # It replaces the shell, so the steps after it never run.
+            raise _Unsupported
+        if name == "trap" and arguments and re.search(r"\b(?:exit|exec)\b", arguments[0][1]):
+            # The handler can set the final status itself.
+            raise _Unsupported
         nested = self._nested_shell([word[1] for word in words[index:]])
         if nested is not None:
             return nested
@@ -785,11 +791,11 @@ class _ShellParser:
             if flags.startswith("--"):
                 continue
             command_string = command_string or "c" in flags
-            errexit = errexit or "e" in flags
-            if "o" in flags and index < len(words):
-                errexit = errexit or words[index] == "errexit"
-                pipefail = pipefail or words[index] == "pipefail"
-                index += 1
+            takes_name = "o" in flags and index < len(words)
+            # ``+e`` and ``+o NAME`` switch an option off, as in ``set``.
+            errexit, pipefail = _set_options(
+                words[index - 1:index + takes_name], errexit, pipefail)
+            index += takes_name
         if not command_string or index >= len(words):
             return None
         # The outer shell puts its ``$?`` into the text before the inner shell
@@ -815,7 +821,7 @@ def _vacuous_reason(command):
     ``bash -c 'pytest | true'``), or when every step is a no-op, including one
     that always fails (``exit 1``). Unparseable commands are left to
     ``acceptance.command_unparseable``, and syntax the reader does not support
-    (``if``, ``!``, here documents, deep nesting) is not judged.
+    (``if``, ``!``, ``exec``, here documents, deep nesting) is not judged.
     """
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
