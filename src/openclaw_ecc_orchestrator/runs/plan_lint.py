@@ -318,6 +318,11 @@ _UNSUPPORTED_WORDS = frozenset({
     "!", "[[", "case", "coproc", "do", "done", "elif", "else", "esac", "fi", "for",
     "function", "if", "select", "then", "until", "while",
 })
+# Words that close a part of a compound command, and so end the list before them.
+_CLOSING_WORDS = frozenset({"}", "then", "elif", "else", "fi", "do", "done"})
+# Inside a compound command these can end the shell or change its options, and
+# the reader does not follow which parts of the compound run.
+_UNFOLLOWED_IN_COMPOUND = frozenset({"exit", "set", "eval", "source", "."})
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
 _MAX_SHELL_DEPTH = 5
 # One budget for groups and nested shells together, so that no command can
@@ -405,7 +410,8 @@ def _expand_double_quoted(body):
 def _read_shell(text):
     """Split shell text into ``(kind, value, quoted, substitutes)`` tokens.
 
-    ``kind`` is ``word``, ``op`` or ``redirect``. Unlike ``shlex``, this keeps
+    ``kind`` is ``word``, ``op``, ``redirect`` or ``arith``, a whole
+    ``(( ... ))``. Unlike ``shlex``, this keeps
     quoted operators apart from real ones, and drops comments and redirections
     with their targets. A ``$?`` that this shell expands reads as ``_STATUS``.
     """
@@ -468,11 +474,20 @@ def _read_shell(text):
             redirect_target = True
             index += len(redirection)
             continue
+        if text.startswith("((", index):
+            finish()
+            end = _closing(text, index + 2, ")")
+            # Without ``))`` these are nested subshells, which are not judged.
+            if redirect_target or text[end:end + 1] != ")":
+                raise _Unsupported
+            tokens.append(("arith", text[index:end + 1], False, False))
+            index = end + 1
+            continue
         operator = next((op for op in _LIST_OPERATORS if text.startswith(op, index)), None)
         if operator:
             finish()
-            # ``((`` is arithmetic, and ``;;`` belongs to ``case``.
-            if redirect_target or operator == ";;" or text.startswith("((", index):
+            # ``;;`` belongs to ``case``.
+            if redirect_target or operator == ";;":
                 raise _Unsupported
             tokens.append(("op", operator, False, False))
             index += len(operator)
@@ -551,7 +566,12 @@ def _outcomes(node, state, memo, tested=False):
     kind = node[0]
     status, errexit, pipefail = state
     result = set()
-    if kind == "step":
+    if kind == "not":
+        # The shell ignores errexit under ``!``, and ``exit`` is not negated.
+        flipped = {"ok": "fail", "fail": "ok"}
+        for end in _outcomes(node[1], state, memo, True):
+            result.add((flipped.get(end[0], end[0]), *end[1:]))
+    elif kind == "step":
         result.add(("ok", errexit, pipefail))
         if node[1]:
             result.add(("fail", errexit, pipefail))
@@ -635,6 +655,10 @@ class _ShellParser:
         self.programs = [] if programs is None else programs
         # Whether any of them, or of the outer shell's before, can matter.
         self.real = real
+        # How many compound commands of this shell surround the position.
+        self.compound = 0
+        # Whether a subshell surrounds it, at any depth.
+        self.subshell = False
 
     def parse(self):
         self._newlines()
@@ -664,7 +688,19 @@ class _ShellParser:
     def _at_list_end(self):
         kind, value, quoted, _ = self._peek()
         return kind is None or (kind, value) == ("op", ")") or (
-            kind == "word" and value == "}" and not quoted)
+            kind == "word" and value in _CLOSING_WORDS and not quoted)
+
+    def _word(self, *words):
+        """Take the next token if it is one of ``words``, unquoted."""
+        kind, value, quoted, _ = self._peek()
+        if kind == "word" and value in words and not quoted:
+            self.position += 1
+            return value
+        return None
+
+    def _expect(self, word):
+        if not self._word(word):
+            raise _Unsupported
 
     def _list(self):
         items = []
@@ -687,18 +723,40 @@ class _ShellParser:
             rest.append((operator, self._pipeline()))
 
     def _pipeline(self):
+        negated = False
+        while self._word("!"):
+            negated = not negated
+            self.real = True
         parts = [self._command()]
         while self._operator("|", "|&"):
             self._newlines()
             parts.append(self._command())
-        return ("pipeline", parts) if len(parts) > 1 else parts[0]
+        node = ("pipeline", parts) if len(parts) > 1 else parts[0]
+        return ("not", node) if negated else node
 
     def _command(self):
         kind, value, quoted, _ = self._peek()
         if (kind, value) == ("op", "("):
-            return ("child", self._group(("op", ")")))
+            # A subshell's ``exit`` and options stay inside it.
+            outer, self.subshell = self.subshell, True
+            node = self._group(("op", ")"))
+            self.subshell = outer
+            return ("child", node)
         if kind == "word" and value == "{" and not quoted:
             return self._group(("word", "}"))
+        if kind == "arith":
+            self.position += 1
+            return self._test()
+        if self._word("[["):
+            while not self._word("]]"):
+                kind, value, _, _ = self._peek()
+                if kind is None or (kind == "op" and value in {";", "&"}):
+                    raise _Unsupported
+                self.position += 1
+            return self._test()
+        keyword = self._word("if", "while", "until", "for", "select", "function")
+        if keyword:
+            return self._compound(keyword)
         words = []
         redirected = False
         while True:
@@ -714,7 +772,94 @@ class _ShellParser:
             self.position += 1
         if not words and not redirected:
             raise _Unsupported
+        if len(words) == 1 and not redirected and self._operator("("):
+            if not self._operator(")"):
+                raise _Unsupported
+            return self._function_body()
         return self._simple(words)
+
+    def _test(self):
+        """The node for ``[[ ... ]]`` or ``(( ... ))``, which may fail."""
+        self._end_of_command()
+        self.real = True
+        return ("step", True)
+
+    def _end_of_command(self):
+        # Only redirections (their targets are already dropped) may follow.
+        while self._peek()[0] == "redirect":
+            self.position += 1
+        if self._peek()[0] == "word" and not self._at_list_end():
+            raise _Unsupported
+
+    def _enter(self):
+        self.nesting += 1
+        self.compound += 1
+        if self.nesting > _MAX_NESTING:
+            raise _Unsupported
+
+    def _leave(self):
+        self.nesting -= 1
+        self.compound -= 1
+
+    def _body(self):
+        """Read one list inside a compound command, only to check it."""
+        self._newlines()
+        self._list()
+
+    def _compound(self, keyword):
+        """Read a compound command as one step that may succeed or fail."""
+        if keyword == "function":
+            if self._peek()[0] != "word":
+                raise _Unsupported
+            self.position += 1
+            if self._operator("(") and not self._operator(")"):
+                raise _Unsupported
+            return self._function_body()
+        self._enter()
+        if keyword == "if":
+            self._body()
+            self._expect("then")
+            self._body()
+            while self._word("elif"):
+                self._body()
+                self._expect("then")
+                self._body()
+            if self._word("else"):
+                self._body()
+            self._expect("fi")
+        else:
+            if keyword in {"while", "until"}:
+                self._body()
+            else:
+                # The loop's name and words, or its ``(( ... ))`` header.
+                header = self._peek()[0]
+                if header not in {"word", "arith"}:
+                    raise _Unsupported
+                self.position += 1
+                self._newlines()
+                if header == "word" and self._word("in"):
+                    while self._peek()[0] == "word":
+                        self.position += 1
+                    if not self._operator(";", "\n"):
+                        raise _Unsupported
+                else:
+                    self._operator(";")
+                self._newlines()
+            self._expect("do")
+            self._body()
+            self._expect("done")
+        self._leave()
+        self._end_of_command()
+        self.real = True
+        return ("step", True)
+
+    def _function_body(self):
+        """Defining a function succeeds. Calling it is read as any other step."""
+        self._newlines()
+        self._enter()
+        self._command()
+        self._leave()
+        return ("step", False)
 
     def _group(self, closer):
         self.position += 1
@@ -745,6 +890,10 @@ class _ShellParser:
             return ("step", substitutes)
         name = words[index][1]
         arguments = words[index + 1:]
+        if self.compound and not self.subshell and (name in _UNFOLLOWED_IN_COMPOUND or (
+                name in {"builtin", "command", "time"}
+                and any(word[1] in _UNFOLLOWED_IN_COMPOUND for word in arguments))):
+            raise _Unsupported
         if name == "exit":
             self.programs.append(name)
             self.real = self.real or any(word[3] for word in arguments)
@@ -824,8 +973,11 @@ def _vacuous_reason(command):
     ``pytest || true``, ``pytest ; echo done``, ``pytest &`` or
     ``bash -c 'pytest | true'``), or when every step is a no-op, including one
     that always fails (``exit 1``). Unparseable commands are left to
-    ``acceptance.command_unparseable``, and syntax the reader does not support
-    (``if``, ``!``, ``exec``, here documents, deep nesting) is not judged.
+    ``acceptance.command_unparseable``. A compound command (``if``, a loop,
+    ``[[``, ``((``) is read as a step that may succeed or fail. Syntax the reader
+    does not support (``case``, ``exec``, here documents, deep nesting, or
+    ``exit`` inside an ``if``, loop or function outside a
+    subshell) is not judged.
     """
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
