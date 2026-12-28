@@ -253,7 +253,7 @@ python -m pip install -e ".[test]"
 python -m pytest
 ```
 
-On 2026-12-27, `python3 -m unittest discover -s tests -t .` ran 1386 tests and skipped 19. That run was in a sandbox that does not permit `ps`, which accounts for 16 of the skips, so expect a different skip total elsewhere.
+On 2026-12-27, `python3 -m unittest discover -s tests -t .` ran 1391 tests and skipped 19. That run was in a sandbox that does not permit `ps`, which accounts for 16 of the skips, so expect a different skip total elsewhere.
 
 The plugin has its own Node suites. The contract suite runs the plugin's decision files through the Python `ApprovalBroker` and needs `python3` 3.11 or newer and `git`:
 
