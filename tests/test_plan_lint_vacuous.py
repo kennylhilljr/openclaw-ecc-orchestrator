@@ -224,6 +224,38 @@ class VacuousReasonTest(unittest.TestCase):
             with self.subTest(command=command[:60]):
                 self.assertIsNone(_vacuous_reason(command))
 
+    def test_masked_failures_after_unsupported_syntax(self):
+        for command in ("! grep -rn TODO src || true", "! pytest ; true",
+                        "[[ -f x ]] || true", "if pytest; then echo ok; fi; true",
+                        "for t in a b; do pytest $t; done; true",
+                        "while read x; do pytest $x; done; exit 0",
+                        "! pytest || echo x",
+                        "(( n > 0 )) || true", "for ((i=0; i<3; i++)); do pytest; done; true",
+                        "until pytest; do sleep 1; done; true",
+                        "if a; then b; elif c; then d; else e; fi; true",
+                        "while read x; do pytest $x; done < list.txt; true",
+                        "[[ -f x && ( -d y || a > b ) ]]; true",
+                        "f() { pytest; }; f; true", "function f { pytest; }; f || true",
+                        "set -e; ! pytest; echo done",
+                        "if pytest; then bash -c 'exit 1'; fi; true"):
+            with self.subTest(command=command):
+                self.assertIn("hides the failure", _vacuous_reason(command))
+        for command in ("! pytest", "[[ -f x ]]", "(( n > 0 ))", "[[ -f x ]] && pytest",
+                        "for t in a b; do pytest $t || exit 1; done; true",
+                        "if ! pytest; then exit 1; fi; echo done",
+                        "exec pytest; true", "trap 'exit 1' ERR; pytest; echo done",
+                        "f() { exit 1; }; pytest || f; true",
+                        "while read x; do { pytest || exit; }; done; true",
+                        "if a; then exec pytest; fi; true",
+                        "if a; then set -e; fi; pytest; echo done",
+                        "if a; then eval 'exit 1'; fi; true",
+                        "if a; then . ./check.sh; fi; true",
+                        "! { pytest || exit 1; }; true",
+                        "set -e; for t in a b; do pytest $t; done; true",
+                        "if pytest; then echo ok; true", "for t in a; do pytest; true"):
+            with self.subTest(command=command):
+                self.assertIsNone(_vacuous_reason(command))
+
     def test_unparseable_is_left_to_the_existing_finding(self):
         self.assertIsNone(_vacuous_reason("echo 'unterminated"))
 
