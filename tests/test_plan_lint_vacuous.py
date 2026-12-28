@@ -242,7 +242,11 @@ class VacuousReasonTest(unittest.TestCase):
                         "if pytest; then (exit 1); fi; true",
                         "for t in a b; do (cd $t && pytest || exit 1); done; true",
                         "if a; then ( (exit 1); exit 2 ); fi; true",
-                        "f() (exit 1); f; true"):
+                        "f() (exit 1); f; true",
+                        "if a; then (if b; then exit 1; fi); fi; true",
+                        "if a; then (for t in b; do exit 1; done); fi; true",
+                        "for t in a; do (f() { exit 1; }; f); done; true",
+                        "(while b; do set -e; done); true"):
             with self.subTest(command=command):
                 self.assertIn("hides the failure", _vacuous_reason(command))
         for command in ("! pytest", "[[ -f x ]]", "(( n > 0 ))", "[[ -f x ]] && pytest",
@@ -257,6 +261,8 @@ class VacuousReasonTest(unittest.TestCase):
                         "if a; then . ./check.sh; fi; true",
                         "! { pytest || exit 1; }; true",
                         "if a; then (exit 1); exit 2; fi; true",
+                        "if a; then (if b; then exit 1; fi); exit 2; fi; true",
+                        "if a; then ((b); (exit 1)); if c; then exit 1; fi; fi; true",
                         "set -e; for t in a b; do pytest $t; done; true",
                         "if pytest; then echo ok; true", "for t in a; do pytest; true"):
             with self.subTest(command=command):

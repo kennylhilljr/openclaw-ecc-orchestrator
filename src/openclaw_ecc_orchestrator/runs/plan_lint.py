@@ -657,6 +657,8 @@ class _ShellParser:
         self.real = real
         # How many compound commands of this shell surround the position.
         self.compound = 0
+        # Whether a subshell surrounds it, at any depth.
+        self.subshell = False
 
     def parse(self):
         self._newlines()
@@ -736,9 +738,9 @@ class _ShellParser:
         kind, value, quoted, _ = self._peek()
         if (kind, value) == ("op", "("):
             # A subshell's ``exit`` and options stay inside it.
-            compound, self.compound = self.compound, 0
+            outer, self.subshell = self.subshell, True
             node = self._group(("op", ")"))
-            self.compound = compound
+            self.subshell = outer
             return ("child", node)
         if kind == "word" and value == "{" and not quoted:
             return self._group(("word", "}"))
@@ -888,7 +890,7 @@ class _ShellParser:
             return ("step", substitutes)
         name = words[index][1]
         arguments = words[index + 1:]
-        if self.compound and (name in _UNFOLLOWED_IN_COMPOUND or (
+        if self.compound and not self.subshell and (name in _UNFOLLOWED_IN_COMPOUND or (
                 name in {"builtin", "command", "time"}
                 and any(word[1] in _UNFOLLOWED_IN_COMPOUND for word in arguments))):
             raise _Unsupported
