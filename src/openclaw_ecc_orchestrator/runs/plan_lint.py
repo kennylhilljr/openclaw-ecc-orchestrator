@@ -757,9 +757,13 @@ class _ShellParser:
         if name == "exec" and arguments:
             # It replaces the shell, so the steps after it never run.
             raise _Unsupported
-        if name == "trap" and arguments and re.search(r"\b(?:exit|exec)\b", arguments[0][1]):
-            # The handler can set the final status itself.
-            raise _Unsupported
+        if name == "trap":
+            # An optional ``--`` may come before the handler.
+            skip = 1 if arguments and arguments[0][1] == "--" else 0
+            handler = arguments[skip][1] if len(arguments) > skip else ""
+            if re.search(r"\b(?:exit|exec)\b", handler):
+                # The handler can set the final status itself.
+                raise _Unsupported
         nested = self._nested_shell([word[1] for word in words[index:]])
         if nested is not None:
             return nested

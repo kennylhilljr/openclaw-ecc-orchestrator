@@ -186,10 +186,13 @@ class VacuousReasonTest(unittest.TestCase):
         # exec replaces the shell, so the steps after it never run. A trap
         # handler that exits sets the status itself.
         for command in ("exec pytest; true", "bash -c 'exec pytest; echo done'",
-                        "trap 'exit 1' ERR; pytest; echo done"):
+                        "trap 'exit 1' ERR; pytest; echo done",
+                        "trap -- 'exit 1' ERR; pytest; echo done",
+                        "bash -c \"trap -- 'exit 1' ERR; pytest; echo done\""):
             with self.subTest(command=command):
                 self.assertIsNone(_vacuous_reason(command))
-        for command in ("exec 2>&1; pytest; true", "trap 'rm -f x' EXIT; pytest; true"):
+        for command in ("exec 2>&1; pytest; true", "trap 'rm -f x' EXIT; pytest; true",
+                        "trap -- 'rm -f x' EXIT; pytest; true"):
             with self.subTest(command=command):
                 self.assertEqual(_vacuous_reason(command),
                                  "a trailing '; true' hides the failure of the command before it")
