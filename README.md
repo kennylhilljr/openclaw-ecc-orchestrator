@@ -244,14 +244,16 @@ PYTHONPATH=src python3.11 -m unittest discover -s tests -t .
 
 The tests create temporary directories, set `HOME` to a temporary path where they run the CLI, and use fake runner scripts instead of real coding CLIs, so they need no network, keys or signed in runners.
 
-`unittest` discovery skips the 18 plain `test_` functions in `tests/test_plan_lint.py`, because they are not `TestCase` methods. pytest runs those too, using the settings in `pyproject.toml`:
+`unittest` discovery runs the 18 plain `test_` functions in `tests/test_plan_lint.py` through `PytestStyleBridgeTest` (in `tests/test_plan_lint_vacuous.py`), which counts as one `unittest` test with a subtest for each function.
+
+pytest is an optional second way to run the suite, using the settings in `pyproject.toml`. It also collects those plain functions directly, so its total differs from the `unittest` total:
 
 ```sh
 python -m pip install -e ".[test]"
 python -m pytest
 ```
 
-On the commit this README was written against, `unittest` ran 893 tests (OK, 3 skipped) and pytest reported 908 passed and 3 skipped.
+On 2026-12-27, `python3 -m unittest discover -s tests -t .` ran 1386 tests and skipped 19. That run was in a sandbox that does not permit `ps`, which accounts for 16 of the skips, so expect a different skip total elsewhere.
 
 The plugin has its own Node suites. The contract suite runs the plugin's decision files through the Python `ApprovalBroker` and needs `python3` 3.11 or newer and `git`:
 
