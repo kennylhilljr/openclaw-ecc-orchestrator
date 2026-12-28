@@ -72,7 +72,7 @@ class VacuousReasonTest(unittest.TestCase):
                 self.assertIsNone(_vacuous_reason(command))
 
     def test_commands_that_always_fail_say_so(self):
-        for command in ("exit 1", "echo x; exit 1"):
+        for command in ("exit 1", "echo x; exit 1", "command exit 1; echo done"):
             with self.subTest(command=command):
                 reason = _vacuous_reason(command)
                 self.assertIn("always fails and runs no check", reason)
@@ -94,6 +94,43 @@ class VacuousReasonTest(unittest.TestCase):
         ):
             with self.subTest(command=command):
                 self.assertEqual(_vacuous_reason(command), reason)
+
+    def test_no_op_behind_a_path_or_wrapper(self):
+        for command in ("pytest || /usr/bin/true", "pytest || /bin/true",
+                        "pytest || command true", "pytest || builtin true",
+                        "pytest || env true", "pytest; /bin/echo done",
+                        "pytest || command -p true", "pytest || command -- :",
+                        "pytest || builtin echo failed", "pytest || env CI=1 true",
+                        "pytest || /usr/bin/env -i -u HOME A=1 /bin/true",
+                        "pytest || command env true", "pytest || builtin command true",
+                        "pytest || command exit 0", "pytest || builtin exit 0",
+                        "bash -c 'pytest || env true'"):
+            with self.subTest(command=command):
+                self.assertIn("hides the failure", _vacuous_reason(command) or "")
+        for command in ("pytest || command false", "pytest || /bin/false",
+                        "env CI=1 pytest", "command -v pytest", "command -V true",
+                        "pytest || /bin/exit 0", "pytest || /bin/:",
+                        "pytest || env exit 0", "pytest || env :",
+                        "pytest || builtin /bin/true", "pytest || builtin env true",
+                        "pytest || env -C sub true", "pytest || command exit 1",
+                        "pytest; command exit $?",
+                        "pytest; command exit 1; echo done",
+                        "cd app && pytest -q"):
+            with self.subTest(command=command):
+                self.assertIsNone(_vacuous_reason(command))
+
+    def test_only_wrapped_no_op_steps(self):
+        for command, step in (("/bin/true", "true"), ("env true", "true"),
+                              ("command echo ok", "echo")):
+            with self.subTest(command=command):
+                self.assertEqual(_vacuous_reason(command),
+                                 "every step is a no-op (%s), so the command cannot fail" % step)
+        # These were flagged before wrappers were read, so the wording stays.
+        for command in ("/bin/true; echo done", "bash -c 'env true; echo done'"):
+            with self.subTest(command=command):
+                self.assertEqual(
+                    _vacuous_reason(command),
+                    "the final exit status is always success, which hides the failure of any check")
 
     def test_exit_that_ends_the_shell_early(self):
         self.assertIsNone(_vacuous_reason("pytest || exit 1; echo done"))
