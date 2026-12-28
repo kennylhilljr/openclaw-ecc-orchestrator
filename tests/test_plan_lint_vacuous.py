@@ -119,6 +119,25 @@ class VacuousReasonTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNone(_vacuous_reason(command))
 
+    def test_wrappers_follow_the_nested_shell(self):
+        # dash has no ``builtin``, and ``sh`` or ``ksh`` may not have bash's. zsh's
+        # ``command`` runs external programs only. Each of these can fail.
+        for command in ("dash -c 'false || builtin true'",
+                        "/bin/dash -c 'pytest || builtin exit 0'",
+                        "sh -c 'pytest || builtin true'", "ksh -c 'pytest || builtin true'",
+                        "dash -c 'pytest || command builtin true'",
+                        "env CI=1 dash -c 'pytest || builtin echo x'",
+                        "bash -c \"dash -c 'pytest || builtin true'\"",
+                        "zsh -c 'pytest || command :'", "zsh -c 'pytest || command exit 0'",
+                        "zsh -c 'pytest || command builtin true'"):
+            with self.subTest(command=command):
+                self.assertIsNone(_vacuous_reason(command))
+        for command in ("bash -c 'pytest || builtin true'", "zsh -c 'pytest || builtin true'",
+                        "dash -c 'pytest || command true'", "zsh -c 'pytest || command true'",
+                        "dash -c \"bash -c 'pytest || builtin true'\""):
+            with self.subTest(command=command):
+                self.assertIn("hides the failure", _vacuous_reason(command) or "")
+
     def test_only_wrapped_no_op_steps(self):
         for command, step in (("/bin/true", "true"), ("env true", "true"),
                               ("command echo ok", "echo")):

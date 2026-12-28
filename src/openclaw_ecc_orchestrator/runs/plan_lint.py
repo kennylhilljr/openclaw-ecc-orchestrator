@@ -324,6 +324,9 @@ _CLOSING_WORDS = frozenset({"}", "then", "elif", "else", "fi", "do", "done"})
 # the reader does not follow which parts of the compound run.
 _UNFOLLOWED_IN_COMPOUND = frozenset({"exit", "set", "eval", "source", "."})
 _ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*\+?=")
+# Where ``builtin`` is known to work. dash has none, ``sh`` may be dash, and
+# ksh's differs. None is the command itself, outside any nested shell.
+_BUILTIN_SHELLS = frozenset({None, "bash", "zsh"})
 _MAX_SHELL_DEPTH = 5
 # One budget for groups and nested shells together, so that no command can
 # reach Python's recursion limit.
@@ -641,12 +644,13 @@ def _outcomes(node, state, memo, tested=False):
     return memo[key]
 
 
-def _wrapped_noop(words):
+def _wrapped_noop(words, shell):
     """The no-op that ``words`` run by path or through a wrapper, and its position.
 
     Looks behind ``command``, ``builtin`` and ``env``. Returns None for any
     other program. ``exit`` and ``:`` count only where the shell's own builtin
-    runs, which is never by path or through ``env``.
+    runs, which is never by path or through ``env``. ``shell`` is the nested
+    shell that reads ``words``, or None for the command itself.
     """
     builtin, external = True, True  # What the word at ``index`` may name.
     index = 0
@@ -657,8 +661,11 @@ def _wrapped_noop(words):
             return None
         name = word.rsplit("/", 1)[-1]
         shell_builtin = builtin and not path
-        if shell_builtin and name in {"command", "builtin"}:
+        if shell_builtin and (name == "command" or (
+                name == "builtin" and shell in _BUILTIN_SHELLS)):
             external = name == "command"
+            # zsh's ``command`` runs external programs only.
+            builtin = not (external and shell == "zsh")
             index += 1
             # ``command -v`` and ``-V`` only look a name up, so they can fail.
             while external and words[index:index + 1] == ["-p"]:
@@ -691,7 +698,7 @@ class _ShellParser:
     """Parse one shell's command string into the nodes ``_outcomes`` reads."""
 
     def __init__(self, text, *, shells=0, nesting=0, programs=None, real=False,
-                 literal=False):
+                 literal=False, shell=None):
         if shells > _MAX_SHELL_DEPTH:
             raise _Unsupported
         self.tokens = _read_shell(text)
@@ -704,6 +711,8 @@ class _ShellParser:
         self.real = real
         # Whether to take program names as written, without ``_wrapped_noop``.
         self.literal = literal
+        # The name of the nested shell that reads this text, if any.
+        self.shell = shell
         # How many compound commands of this shell surround the position.
         self.compound = 0
         # Whether a subshell surrounds it, at any depth.
@@ -943,7 +952,8 @@ class _ShellParser:
                 name in {"builtin", "command", "time"}
                 and any(word[1] in _UNFOLLOWED_IN_COMPOUND for word in arguments))):
             raise _Unsupported
-        wrapped = None if self.literal else _wrapped_noop([word[1] for word in words[index:]])
+        wrapped = None if self.literal else _wrapped_noop(
+            [word[1] for word in words[index:]], self.shell)
         if wrapped:
             name, arguments = wrapped[0], words[index + wrapped[1] + 1:]
         if name == "exit":
@@ -986,6 +996,7 @@ class _ShellParser:
                     break
         if index >= len(words) or words[index].rsplit("/", 1)[-1] not in _SHELL_PROGRAMS:
             return None
+        shell = words[index].rsplit("/", 1)[-1]
         index += 1
         command_string = errexit = pipefail = False
         while index < len(words) and words[index][:1] in {"-", "+"}:
@@ -1012,7 +1023,7 @@ class _ShellParser:
                 continue
             child = _ShellParser(words[index].replace(_STATUS, digit), shells=self.shells + 1,
                                  nesting=self.nesting + 1, programs=self.programs, real=real,
-                                 literal=self.literal)
+                                 literal=self.literal, shell=shell)
             nodes[status] = child.parse()
             self.real = self.real or child.real
         return ("shell", nodes, errexit, pipefail)
