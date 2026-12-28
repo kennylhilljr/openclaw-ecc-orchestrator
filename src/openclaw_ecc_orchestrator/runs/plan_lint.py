@@ -319,7 +319,9 @@ _UNSUPPORTED_WORDS = frozenset({
     "function", "if", "select", "then", "until", "while",
 })
 # Words that close a part of a compound command, and so end the list before them.
-_CLOSING_WORDS = frozenset({"}", "then", "elif", "else", "fi", "do", "done"})
+_CLOSING_WORDS = frozenset({"}", "then", "elif", "else", "fi", "do", "done", "esac"})
+# The operators that end a branch of ``case``.
+_BRANCH_ENDS = (";;&", ";;", ";&")
 # Inside a compound command these can end the shell or change its options, and
 # the reader does not follow which parts of the compound run.
 _UNFOLLOWED_IN_COMPOUND = frozenset({"exit", "set", "eval", "source", "."})
@@ -333,7 +335,7 @@ _MAX_SHELL_DEPTH = 5
 _MAX_NESTING = 25
 
 # Longest first, so the reader can take the first prefix that matches.
-_LIST_OPERATORS = ("&&", "||", ";;", "|&", ";", "|", "&", "(", ")", "\n")
+_LIST_OPERATORS = ("&&", "||", *_BRANCH_ENDS, "|&", ";", "|", "&", "(", ")", "\n")
 _REDIRECTIONS = ("&>>", "<<<", "<<", "&>", ">>", ">&", "<&", ">|", "<>", ">", "<")
 
 # Stands for a ``$?`` that the shell reading the text expands. A single-quoted or
@@ -489,8 +491,7 @@ def _read_shell(text):
         operator = next((op for op in _LIST_OPERATORS if text.startswith(op, index)), None)
         if operator:
             finish()
-            # ``;;`` belongs to ``case``.
-            if redirect_target or operator == ";;":
+            if redirect_target:
                 raise _Unsupported
             tokens.append(("op", operator, False, False))
             index += len(operator)
@@ -745,7 +746,7 @@ class _ShellParser:
 
     def _at_list_end(self):
         kind, value, quoted, _ = self._peek()
-        return kind is None or (kind, value) == ("op", ")") or (
+        return kind is None or (kind == "op" and value in (")", *_BRANCH_ENDS)) or (
             kind == "word" and value in _CLOSING_WORDS and not quoted)
 
     def _word(self, *words):
@@ -808,11 +809,11 @@ class _ShellParser:
         if self._word("[["):
             while not self._word("]]"):
                 kind, value, _, _ = self._peek()
-                if kind is None or (kind == "op" and value in {";", "&"}):
+                if kind is None or (kind == "op" and value in {";", "&", *_BRANCH_ENDS}):
                     raise _Unsupported
                 self.position += 1
             return self._test()
-        keyword = self._word("if", "while", "until", "for", "select", "function")
+        keyword = self._word("if", "while", "until", "for", "select", "function", "case")
         if keyword:
             return self._compound(keyword)
         words = []
@@ -885,6 +886,8 @@ class _ShellParser:
             if self._word("else"):
                 self._body()
             self._expect("fi")
+        elif keyword == "case":
+            self._case()
         else:
             if keyword in {"while", "until"}:
                 self._body()
@@ -910,6 +913,36 @@ class _ShellParser:
         self._end_of_command()
         self.real = True
         return ("step", True)
+
+    def _case(self):
+        """Read ``case`` from its subject to ``esac``, only to check it."""
+        if self._peek()[0] != "word":
+            raise _Unsupported
+        self.position += 1
+        self._newlines()
+        self._expect("in")
+        self._newlines()
+        while not self._word("esac"):
+            self._operator("(")
+            while True:
+                if self._peek()[0] != "word":
+                    raise _Unsupported
+                self.position += 1
+                if not self._operator("|"):
+                    break
+            if not self._operator(")"):
+                raise _Unsupported
+            self._newlines()
+            # A branch may be empty.
+            kind, value, quoted, _ = self._peek()
+            if not ((kind == "op" and value in _BRANCH_ENDS)
+                    or (kind == "word" and value == "esac" and not quoted)):
+                self._body()
+            if not self._operator(*_BRANCH_ENDS):
+                # Only the last branch may go without ``;;``.
+                self._expect("esac")
+                return
+            self._newlines()
 
     def _function_body(self):
         """Defining a function succeeds. Calling it is read as any other step."""
@@ -1038,10 +1071,10 @@ def _vacuous_reason(command):
     ``bash -c 'pytest | true'``), or when every step is a no-op, including one
     that always fails (``exit 1``). Unparseable commands are left to
     ``acceptance.command_unparseable``. A compound command (``if``, a loop,
-    ``[[``, ``((``) is read as a step that may succeed or fail. Syntax the reader
-    does not support (``case``, ``exec``, here documents, deep nesting, or
-    ``exit`` inside an ``if``, loop or function outside a
-    subshell) is not judged.
+    ``case``, ``[[``, ``((``) is read as a step that may succeed or fail. Syntax
+    the reader does not support (``exec``, here documents, deep nesting, or
+    ``exit`` inside an ``if``, ``case``, loop or function outside a subshell) is
+    not judged.
     """
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True

@@ -324,6 +324,36 @@ class VacuousReasonTest(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertIsNone(_vacuous_reason(command))
 
+    def test_masked_failures_after_case(self):
+        for command in ("case x in x) pytest;; esac; true",
+                        "case x in x) pytest;; esac || true",
+                        "case x in (x|y) pytest;; *) npm test;; esac; echo done",
+                        "case $1 in\n  a)\n    pytest\n    ;;\n  *) ;;\nesac\ntrue",
+                        "case x in x) pytest; esac; true",
+                        "case x in x) pytest;& y) npm test;;& z) esac; true",
+                        "case x in esac; true",
+                        "case x in x) case y in y) pytest;; esac;; esac; true",
+                        "case x in x) (pytest || exit 1);; esac; true",
+                        "if a; then case x in x) pytest;; esac; fi; true",
+                        "(case x in x) pytest;; esac); true",
+                        "bash -c 'case x in x) pytest;; esac; true'"):
+            with self.subTest(command=command):
+                self.assertIn("hides the failure", _vacuous_reason(command) or "")
+        for command in ("case x in x) pytest;; esac", "case x in x) true;; esac",
+                        "case x in x) pytest;; esac && echo done",
+                        "case x in x) true;; esac && pytest",
+                        "case x in x) pytest || exit 1;; esac; true",
+                        "case x in x) set -e;; esac; pytest; echo done",
+                        "case x in x) eval 'exit 1';; esac; true",
+                        "case x in x) source ./check.sh;; esac; true",
+                        "case x in x) . ./check.sh;; esac; true",
+                        "f() case x in x) exit 1;; esac; f; true",
+                        # Not complete ``case`` statements.
+                        "case x in x) pytest;; true", "case x in x pytest;; esac; true",
+                        "pytest;; true", "[[ x ;; ]]; true"):
+            with self.subTest(command=command):
+                self.assertIsNone(_vacuous_reason(command))
+
     def test_unparseable_is_left_to_the_existing_finding(self):
         self.assertIsNone(_vacuous_reason("echo 'unterminated"))
 
