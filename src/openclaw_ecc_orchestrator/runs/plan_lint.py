@@ -735,7 +735,11 @@ class _ShellParser:
     def _command(self):
         kind, value, quoted, _ = self._peek()
         if (kind, value) == ("op", "("):
-            return ("child", self._group(("op", ")")))
+            # A subshell's ``exit`` and options stay inside it.
+            compound, self.compound = self.compound, 0
+            node = self._group(("op", ")"))
+            self.compound = compound
+            return ("child", node)
         if kind == "word" and value == "{" and not quoted:
             return self._group(("word", "}"))
         if kind == "arith":
@@ -970,7 +974,8 @@ def _vacuous_reason(command):
     ``acceptance.command_unparseable``. A compound command (``if``, a loop,
     ``[[``, ``((``) is read as a step that may succeed or fail. Syntax the reader
     does not support (``case``, ``exec``, here documents, deep nesting, or
-    ``exit`` inside an ``if``, loop or function) is not judged.
+    ``exit`` inside an ``if``, loop or function outside a
+    subshell) is not judged.
     """
     lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
     lexer.whitespace_split = True
